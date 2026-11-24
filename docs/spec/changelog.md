@@ -4867,3 +4867,60 @@ curl -s -o /dev/null -D - -H 'Range: bytes=0-1' \
   它的 box 顺序是按同代码路径**推断**，未直接实测。拿到登录态后请补一条 `grep -abo moov`。
 - 反代为什么吞 `Range` **未看服务器配置**（不在本机）；上面给的是定位命令与判据。
 - 未在线上登录态复测。修完要一次真实浏览器验收：剪辑台打开该成片，出画面且首帧 < 2s。
+
+## 2026-11-24（晚）· 剪辑台预览不再销毁下载进度；出片 faststart；反代 Range 修复单
+
+用户追问「改完还会不会再出现、是不是所有人都有」，据此把三条都落到代码/文档，
+不再只停留在诊断。
+
+### 改动（4 处）
+
+1. **前端预览**（`web/src/preview/engine.js`、`web/src/screens/editor.js`、`i18n/messages/studio.js`、`styles/editor.css`）
+   - **删掉「8s 换 cache-buster URL 重载」**：实测它把已经下载的字节清零，正是「同一个文件
+     有时有画面、有时没有」的直接放大器。现在 8s 起只上报缓冲进度，`src` 一动不动。
+   - **20s 仍无帧 → 原生播放器兜底**：`presentNative()` 把**正在用的那个 `<video>`** 原样摆进
+     预览框（不新建元素、不重新下载），`restoreCanvas()` 可返回画布。
+   - 隐藏 video 去掉 `display:none`（改 `width:2px;height:2px;opacity:0.01` 仍在布局中），
+     避免部分 Chrome 推迟解码、`readyState` 卡在 0/1。
+   - 暂停态不再误报（只有「正在播」或「首次加载」才计时）。
+2. **出片**（`src/videoProcessor.js`）：`transcode()` 与 `_makeLoopFFmpeg()` 补
+   `-movflags +faststart`，与 `audioMixer` / `transitionMixer` 统一。
+3. **存量**（新增 `scripts/fix-faststart.js`）：扫目录读顶层 box，`moov` 在 `mdat` 之后的用
+   `-c copy -movflags +faststart` remux（不重编码）。默认 **dry-run**；`--apply` 才改；
+   改前改名为 `*.pre-faststart.bak`；替换前校验「box 顺序 = faststart」+「大小差 ≤1%」，不过就保留原件。
+4. **反代**（新增 `docs/交付/反代-Range-修复.md`）：nginx 透传 `Range` / `If-Range`
+   （缓存场景加 `proxy_force_ranges on`），验收命里必须出现 **206**。
+
+### 实测（本机，真 ffmpeg）
+
+```
+# 出片：clips/task_mwt21q0g_u3zo_clip_9.mp4 → transcode 480p/24fps
+boxes= ftyp@0.0 > moov@0.0 > free@0.9 > mdat@0.9        （改前该路径 moov 在尾）
+
+# 循环：源 10.031s → 产物 9.633s（期望 9.631s），时长公式未变
+boxes= ftyp@0.0 > moov@0.0 > free@0.3 > mdat@0.3
+
+# 存量 dry-run（output/ 32 条）
+需要修 18 条；本来就好 14 条；读取失败 0 条
+其中导入的三条成片：task_mvgw4hbo_ajuc_final / task_muknu3kq_tp5r_final
+= ftyp > free > mdat > moov（moov 在尾，正是黑屏那类）
+```
+
+门禁：`verify-editor-preview` **47/0**、`verify-i18n --strict` **12/0**、
+`verify-gate-registry` **10/0**、`verify-editor-shell` **25/0**、
+`verify-editor-timeline` **29/0**、`verify-editor-ux-fixes` **18/0**。
+
+**断言改写说明（红线 24）**：`verify-editor-preview` 原有一条
+「首次无帧会换 cache-buster 自动重载一次」——该行为是本次按产品要求**主动删除**的
+（它把下载进度清零），因此把断言改为「不再出现 bustUrl」「有缓冲进度上报」「有原生兜底」。
+不是实现坏了去改测试。
+
+### 未验证
+
+- **未在真实浏览器登录态复验**：本机 3001 有登录墙、没有可用凭据，线上同理。
+  需人工走一遍：刷新剪辑台 → 黑屏时先出现「正在缓冲 x%」→ 20s 后自动切原生播放器 →
+  点「返回画布预览」能回画布。**这一步没过之前，只能算代码与静态验收通过。**
+- **运行中的 3001 仍是旧后端**：`node scripts/check-server-version.js` 退出码 1
+  （`src/videoProcessor.js` 的 mtime 晚于进程启动）。`web/**` 是静态下发、刷新即生效；
+  `-movflags +faststart` 要重启（或线上发版）才对**新产物**生效。
+- 线上未发版；反代配置未改（服务器不在本机）。
