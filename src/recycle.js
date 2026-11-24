@@ -44,6 +44,55 @@ function ensureDir(dir) {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 }
 
+// ===== 跨设备移动（2026-11-24 线上事故）=====
+// rename 只在同一挂载点内原子可用。线上 Docker 把 /app/clips、/app/output、/app/data
+// 做成三个独立 bind mount，于是 `rename(clips/x.mp4 → data/recycle/.../x.mp4)` 抛
+// EXDEV: cross-device link not permitted，库存里的「删除」一直失败（恢复同样失败）。
+// 退化为「复制 + 删源」：复制后核对字节数，删不掉源文件就明确报错，绝不留半状态。
+function isCrossDeviceError(e) {
+  return !!e && (e.code === 'EXDEV' || e.code === 'ENOTSUP' || e.code === 'EOPNOTSUPP');
+}
+
+function copyThenRemove(src, dest) {
+  const st = fs.lstatSync(src);
+  if (st.isDirectory()) {
+    fs.cpSync(src, dest, { recursive: true, errorOnExist: true, force: false });
+    fs.rmSync(src, { recursive: true, force: true });
+    return;
+  }
+  fs.copyFileSync(src, dest);
+  let copied = -1;
+  try { copied = fs.statSync(dest).size; } catch (e) { copied = -1; }
+  if (copied !== st.size) {
+    try { fs.unlinkSync(dest); } catch (e2) { /* 清不掉就靠上层回滚 */ }
+    const err = new Error(`跨设备复制后字节数不一致（源 ${st.size} / 目标 ${copied}）`);
+    err.code = 'E_MOVE_COPY_MISMATCH';
+    throw err;
+  }
+  try { fs.utimesSync(dest, st.atime, st.mtime); } catch (e) { /* 只影响显示时间 */ }
+  try {
+    fs.unlinkSync(src);
+  } catch (e) {
+    if (fs.existsSync(src)) {
+      const err = new Error(`跨设备复制成功但删不掉源文件（两份都在，请手工清理）：${e.message}`);
+      err.code = 'E_MOVE_UNLINK_FAILED';
+      throw err;
+    }
+  }
+}
+
+/** 同挂载点走 rename（原子、零拷贝）；跨设备自动退化为复制 + 删源。 */
+function moveFileSync(src, dest) {
+  try {
+    fs.renameSync(src, dest);
+    return 'rename';
+  } catch (e) {
+    if (!isCrossDeviceError(e)) throw e;
+    copyThenRemove(src, dest);
+    return 'copy';
+  }
+}
+
 // resolve 后必须落在某个白名单根目录内（带分隔符比较，防 output/../server.js）
 function resolveAllowed(file, roots) {
   if (!file) return null;
@@ -110,7 +159,8 @@ function moveToRecycle(opts = {}) {
       const base = path.basename(abs);
       let dest = path.join(dir, 'files', base);
       if (fs.existsSync(dest)) dest = path.join(dir, 'files', `${i}_${base}`);
-      fs.renameSync(abs, dest);
+      // 跨挂载点（Docker: clips 与 data 是不同 bind mount）会 EXDEV，moveFileSync 内部退化为复制
+      moveFileSync(abs, dest);
       records.push({ original: abs, stored: path.relative(dir, dest), existed: true });
       moved.push(abs);
     }
@@ -132,7 +182,7 @@ function moveToRecycle(opts = {}) {
         const dest = path.join(dir, r.stored);
         if (fs.existsSync(dest)) {
           ensureDir(path.dirname(r.original));
-          fs.renameSync(dest, r.original);
+          moveFileSync(dest, r.original);
         }
       } catch (e2) { /* 回滚失败只能保留在回收站，至少文件没丢 */ }
     }
@@ -220,7 +270,7 @@ function restore(type, id) {
         dest = dest.slice(0, dest.length - ext.length) + '.restored-' + Date.now() + ext;
         conflicts.push(dest);
       }
-      fs.renameSync(src, dest);
+      moveFileSync(src, dest);
       restored.push(dest);
     }
     fs.rmSync(dir, { recursive: true, force: true });

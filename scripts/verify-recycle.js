@@ -141,6 +141,45 @@ ok('成片文件已离开 output', !fs.existsSync(path.join(OUT, 't6_final.mp4')
 const frestore = recycle.restore('final', 't6_final');
 ok('成片恢复文件成功', frestore.ok === true && fs.existsSync(path.join(OUT, 't6_final.mp4')));
 
+console.log('== 8. 跨设备移动（EXDEV）：rename 不可用时必须退化为复制 + 删除 ==');
+// 线上 Docker 的 /app/clips 与 /app/data 是两个独立 bind mount：
+// fs.renameSync(clips/x.mp4 → data/recycle/...) 抛 EXDEV，删除按钮因此一直失败。
+// 这里把 fs.renameSync 打桩成恒抛 EXDEV，验证公开路径（删除 / 恢复）仍能工作。
+const xPayload = 'cross-device-payload-'.repeat(20);
+const xFile = writeFile(path.join(CLIPS, 't9_c1.mp4'), xPayload);
+library.upsert({
+  id: 't9_c1', kind: 'clip', fileName: 't9_c1.mp4', filePath: xFile,
+  url: '/clips/t9_c1.mp4', taskId: 't9', clipIndex: 0, status: 'success', prompt: '跨设备'
+});
+const realRename = fs.renameSync;
+let renameCalls = 0;
+const exdevError = () => {
+  const e = new Error('EXDEV: cross-device link not permitted');
+  e.code = 'EXDEV';
+  e.errno = -18;
+  return e;
+};
+let xdel = null;
+let xrestore = null;
+let existsRightAfterDelete = true;
+try {
+  fs.renameSync = () => { renameCalls += 1; throw exdevError(); };
+  xdel = library.remove('t9_c1');
+  // 必须在 restore 之前采样：恢复会把文件放回原位
+  existsRightAfterDelete = fs.existsSync(xFile);
+  xrestore = recycle.restore('clip', 't9_c1');
+} finally {
+  fs.renameSync = realRename;
+}
+ok('EXDEV 下删除仍成功（复制 + 删除回退）', !!xdel && xdel.success === true && xdel.trashed === true,
+  xdel ? (xdel.error || 'ok') : 'null');
+ok('EXDEV 删除后源文件已离开 clips（采样于恢复之前）', existsRightAfterDelete === false);
+ok('EXDEV 恢复成功且内容一致',
+  !!xrestore && xrestore.ok === true && fs.existsSync(xFile) && fs.readFileSync(xFile, 'utf8') === xPayload,
+  xrestore ? (xrestore.error || 'ok') : 'null');
+ok('EXDEV 恢复后回收站里不再有这条', recycle.list('clip').every((x) => x.id !== 't9_c1'));
+ok('确实走了 EXDEV 分支（rename 被打桩命中 ≥1 次）', renameCalls > 0, `${renameCalls} 次`);
+
 // 清理临时目录
 try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) { /* ignore */ }
 

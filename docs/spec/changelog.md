@@ -4649,3 +4649,59 @@ worker 里 execSync(stdio:'ignore') → 成功
 - 本沙箱**禁止任何子进程 spawn**（`spawnSync(process.execPath,['-v'])` 也是 EPERM），
   因此 `verify-photo-adjust.js` 的「真 ffmpeg 端到端」断言本轮**未能复跑**，标「未验证」；
   该套件新增的「裸命令名也能调色」断言留待可 spawn 的环境执行。
+
+## 2026-11-24 · 库存「删除」失败：EXDEV——clips 与 data 是两个独立挂载点
+
+### 现象
+
+库存（片段 / 图片 / 成片）点「删除」→ 顶部红字：
+
+```
+删除失败：移入回收站失败：EXDEV: cross-device link not permitted,
+rename '/app/clips/mock_mwu4j8zg_l0dixb.mp4'
+    -> '/app/data/recycle/clip/task_mwu4c0p6_0cay_c45/files/mock_mwu4j8zg_l0dixb.mp4'
+```
+
+结果：删不掉、也进不了回收站；文件与库条目都还在。
+
+### 根因
+
+`docker-compose.yml` 把 `./clips`、`./output`、`./data` 挂成**三个独立 bind mount**，
+在容器里属于不同 st_dev。`fs.renameSync` 跨设备必抛 `EXDEV`（POSIX 语义，不是权限问题）。
+`src/recycle.js` 三处都直接用 renameSync：移入回收站（原 113 行）、失败回滚（135 行）、
+恢复（223 行）——所以「删除」和「恢复」两条路都会失败。
+
+本机（单盘 Windows）不会复现，只有在容器 / 跨分区部署时才炸，属"部署形态触发的 bug"。
+
+### 改法（src/recycle.js）
+
+新增 `moveFileSync(src, dest)`：
+
+1. 先 `renameSync`（同挂载点：原子、零拷贝，行为与以前完全一致）；
+2. 捕获 `EXDEV` / `ENOTSUP` / `EOPNOTSUPP` 后退化为 **copyFile + 校验字节数 + unlink 源**
+   （目录走 `cpSync` 递归）；复制后比对 size，不一致就删掉目标并抛 `E_MOVE_COPY_MISMATCH`；
+3. 源文件删不掉时报 `E_MOVE_UNLINK_FAILED`（明说「两份都在，请手工清理」），
+   交给 `moveToRecycle` 既有的回滚逻辑，**不留半状态**；
+4. 复制时保留 mtime（回收站列表的排序/显示不受影响）。
+
+三处 renameSync 全部改为 `moveFileSync`。
+
+### 实测（`scripts/verify-recycle.js` 第 8 节，把 fs.renameSync 打桩成恒抛 EXDEV）
+
+| 项 | 修复前 | 修复后 |
+|---|---|---|
+| `EXDEV 下删除仍成功` | ❌ 移入回收站失败：EXDEV | ✅ |
+| `源文件已离开 clips`（恢复前采样） | ❌ 仍在 | ✅ |
+| `EXDEV 下恢复成功且内容一致` | ❌ 回收站里没有这条记录 | ✅ 内容逐字节一致 |
+| 合计 | **37 通过 / 3 失败** | **40 通过 / 0 失败** |
+
+同套件其余 37 项（同挂载点路径、白名单防越界、失败片段入库、mock 不入库、费用未知）
+全部保持绿色，说明同设备行为零回归。
+
+### 未验证 / 已知
+
+- **容器内真实 bind mount 的删除未跑**（本机没有 docker，Windows 单盘无法天然产生 EXDEV）；
+  本次用「打桩抛 EXDEV」证明分支正确，部署机上请实测：删一条片段 → 应进 `data/recycle/clip/<id>/files/`，
+  再点「恢复」→ 文件回到 `clips/`。
+- 跨设备时是**复制**而不是改名：2GB 片段删除会多花一次读写（与文件大小成正比），
+  这是不用额外卷/软链的前提下的必然代价；回收站仍受「彻底删除」控制，不会无限增长。

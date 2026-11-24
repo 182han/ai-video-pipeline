@@ -297,7 +297,7 @@ const SUITES = [
     name: 'recycle',
     script: 'verify-recycle.js',
     group: 'fast',
-    desc: '统一回收站 + 入库策略（删除可恢复/白名单防越界/失败片段入库/mock 不入库/费用未知不伪装成 0）'
+    desc: '统一回收站 + 入库策略（删除可恢复/白名单防越界/失败片段入库/mock 不入库/费用未知不伪装成 0/跨设备 EXDEV 回退）'
   },
   {
     name: 'skill-prompt',
