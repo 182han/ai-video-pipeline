@@ -12,7 +12,11 @@
 # Hugging Face Spaces 部署时，README 的 app_port 也必须是 3001。
 # ==========================================
 
-FROM node:20-slim
+# 基础镜像默认用官方名（可移植）。国内/内网 docker.io 常拉不动，
+# 用 --build-arg NODE_BASE=... 或写进 .env 覆盖；
+# docker-compose.yml 已接线，默认走内网的 hub.1panel.dev registry 镜像（那是验证过的路径）。
+ARG NODE_BASE=node:20-slim
+FROM ${NODE_BASE}
 
 # apt 国内源（方案来自运维，2026-11-24）。
 # sources.list 在本目录，随构建上下文一起 COPY 进镜像；

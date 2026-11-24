@@ -30,6 +30,11 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # 基础镜像。默认走内网 registry 镜像：docker.io 在国内常常拉不动，
+        # 而 hub.1panel.dev 这条路径是这台机器上实测能拉通的。
+        # 换机器/换环境时用 .env 里的 NODE_BASE 覆盖即可，不用改 Dockerfile。
+        NODE_BASE: ${NODE_BASE:-hub.1panel.dev/library/node:20-slim}
     image: ai-video-pipeline:1.0.0
     container_name: ai-video-pipeline
     restart: unless-stopped

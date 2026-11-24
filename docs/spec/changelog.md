@@ -4555,6 +4555,9 @@ worker 里 execSync(stdio:'ignore') → 成功
   bookworm 官方镜像是 deb822 的 `debian.sources`，不删掉会两份源同时生效、索引下两遍。
 - 加守卫：`sources.list` 的套件名必须等于 `/etc/os-release` 的 `VERSION_CODENAME`，
   不一致直接构建失败。以后换 `node:24-slim`（trixie）时，错配会立刻暴露而不是静默装错。
+- 基础镜像改成 `ARG NODE_BASE`：Dockerfile 默认官方名（可移植），
+  `docker-compose.yml` 默认走 `hub.1panel.dev` 的内网 registry。原因是 docker.io 在国内常拉不动，
+  而 hub.1panel.dev 这条路是这台机器上验证过的；换环境时用 `.env` 的 `NODE_BASE` 覆盖即可。
 
 ### 实测（2026-11-24，上海联通，单连接，完整下载 8.79MB 的 bookworm `Packages.xz`）
 
