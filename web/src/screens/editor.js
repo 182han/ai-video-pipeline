@@ -150,6 +150,11 @@ export function EditorView() {
   const [playing, setPlaying] = useState(false);
   const [previewErr, setPreviewErr] = useState('');
   const [previewReady, setPreviewReady] = useState(false);
+  // 2026-11-24：无帧时不再黑屏无解释。
+  //   previewBuffer = { pct } —— 还在下载/解码，显示缓冲进度；
+  //   previewFallback = true  —— 20s 仍取不到帧，把画面交给原生播放器兜底。
+  const [previewBuffer, setPreviewBuffer] = useState(null);
+  const [previewFallback, setPreviewFallback] = useState(false);
   const [diagText, setDiagText] = useState('');
   const [theater, setTheater] = useState(false);
 
@@ -164,6 +169,7 @@ export function EditorView() {
   const playheadElRef = useRef(null);
   const scrubRef = useRef(0);
   const canvasRef = useRef(null);
+  const frameRef = useRef(null);
   const centerRef = useRef(null);
   const previewRef = useRef(null);
   const playheadRef = useRef(0);
@@ -238,6 +244,8 @@ export function EditorView() {
     setSelectedId(null);
     setSelectedAudio(null);
     setPlayhead(0);
+    setPreviewBuffer(null);
+    setPreviewFallback(false);
     pastRef.current = [];
     futureRef.current = [];
     setSaveState('saved');
@@ -295,7 +303,9 @@ export function EditorView() {
           setPlayhead(t);
         },
         onEnd: () => setPlaying(false),
-        onError: (m) => setPreviewErr(m)
+        onError: (m) => setPreviewErr(m),
+        onBuffer: (s) => setPreviewBuffer(s),
+        onStall: () => setPreviewFallback(true)
       });
       setPreviewErr('');
       setPreviewReady(true);
@@ -310,6 +320,22 @@ export function EditorView() {
     previewRef.current = null;
     setPreviewReady(false);
   }, []);
+
+  // 取不到帧时的兜底：把预览引擎正在用的那个 <video> 直接摆进预览框，
+  // 用浏览器原生控件播。不新建元素、不重新下载（沿用已经缓冲的字节）。
+  // 2026-11-24：这是「服务器不支持分段 + 文件 moov 在尾」现场的唯一可用出路。
+  useEffect(() => {
+    const e = previewRef.current;
+    const frame = frameRef.current;
+    if (!e || !frame) return undefined;
+    if (previewFallback) {
+      setPlaying(false);
+      try { e.presentNative(frame); } catch (err) { /* ignore */ }
+    } else {
+      try { e.restoreCanvas(); } catch (err) { /* ignore */ }
+    }
+    return undefined;
+  }, [previewFallback, previewReady]);
 
   // 布局自检（仅 ?diag=1）：每 500ms 采一次盒子坐标。只读 DOM，不改任何状态。
   useEffect(() => {
@@ -1135,7 +1161,7 @@ export function EditorView() {
 
         <section className="ed-center" ref=${centerRef}>
           <div className="ed-stage">
-            <div className="ed-frame" onDoubleClick=${toggleTheater} title=${tr('studio.preview.frameTitle')}>
+            <div className="ed-frame" ref=${frameRef} onDoubleClick=${toggleTheater} title=${tr('studio.preview.frameTitle')}>
               <canvas ref=${canvasRef} className="ed-canvas"></canvas>
               ${segments.length === 0 && html`
                 <div className="ed-frame-empty">
@@ -1143,12 +1169,24 @@ export function EditorView() {
                   <span>${tr('studio.preview.emptyHint')}</span>
                 </div>
               `}
+              ${previewBuffer && !previewFallback && segments.length > 0 && html`
+                <div className="ed-buffer">
+                  <b>${tr('studio.preview.buffering', { pct: previewBuffer.pct })}</b>
+                  <span>${tr('studio.preview.bufferingHint')}</span>
+                </div>
+              `}
+              ${previewFallback && html`
+                <div className="ed-fallback">
+                  <span>${tr('studio.preview.fallbackNote')}</span>
+                  <button className="ed-btn" onClick=${() => setPreviewFallback(false)}>${tr('studio.preview.backToCanvas')}</button>
+                </div>
+              `}
               ${previewErr && html`<div className="ed-preview-err">${previewErr}</div>`}
             </div>
           </div>
           <div className="ed-transport">
             <span className="ed-time">${fmtTime(playhead)} / ${fmtTime(duration)}</span>
-            <button className="ed-play" onClick=${togglePlay} disabled=${segments.length === 0 || !previewReady} title=${playing ? tr('studio.preview.pause') : tr('studio.preview.play')}>${playing ? '⏸' : '▶'}</button>
+            <button className="ed-play" onClick=${togglePlay} disabled=${segments.length === 0 || !previewReady || previewFallback} title=${playing ? tr('studio.preview.pause') : tr('studio.preview.play')}>${playing ? '⏸' : '▶'}</button>
             <span className="ed-spacer"></span>
             <button className="ed-btn" onClick=${toggleTheater} title=${tr('studio.preview.theaterTitle')}>${theater ? tr('studio.preview.restore') : tr('studio.preview.enlarge')}</button>
             <button className="ed-btn" onClick=${toggleFullscreen} title=${tr('studio.preview.fullscreenTitle')}>${tr('studio.preview.fullscreen')}</button>

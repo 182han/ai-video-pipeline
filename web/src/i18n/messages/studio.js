@@ -107,7 +107,11 @@ export default {
         restore: '还原',
         enlarge: '放大',
         fullscreenTitle: '全屏预览（Esc 退出）',
-        fullscreen: '全屏'
+        fullscreen: '全屏',
+        buffering: '正在缓冲 {pct}%…',
+        bufferingHint: '服务器不支持分段请求，这条片子需要整段下载；下载完会自动出画面，不用手动重试。',
+        fallbackNote: '兼容播放（不跟随时间线/转场）：请用视频自带控件播放。',
+        backToCanvas: '返回画布预览'
       },
       inspector: {
         transition: '转场',
@@ -260,7 +264,11 @@ export default {
         restore: 'Restore',
         enlarge: 'Enlarge',
         fullscreenTitle: 'Fullscreen preview (Esc to exit)',
-        fullscreen: 'Fullscreen'
+        fullscreen: 'Fullscreen',
+        buffering: 'Buffering {pct}%…',
+        bufferingHint: 'The server does not support range requests, so this clip must download fully before it can play. It will start on its own when ready; no manual retry needed.',
+        fallbackNote: 'Compatibility playback (does not follow the timeline or transitions): use the video controls.',
+        backToCanvas: 'Back to canvas preview'
       },
       inspector: {
         transition: 'Transition',

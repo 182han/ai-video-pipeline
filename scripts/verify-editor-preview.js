@@ -192,12 +192,21 @@ async function waitReady(base, timeoutMs = 25000) {
 
       // ---- 2026-11-21：静默黑屏防护（用户报「成片在剪辑台显示不出来」）----
       // 旧实现取不到帧时什么都不报：_upload 对 readyState<2 直接 return，画布一直是初始黑色纹理，
-      // 页面上既没有错误也没有提示。下面这些断言锁住「必须能报出来 + 必须自动救一次」。
+      // 页面上既没有错误也没有提示。下面这些断言锁住「必须能报出来」。
+      // 2026-11-24 修订：原断言要求「8s 换 cache-buster 自动重载一次」，实测该做法会把
+      // 已下载字节清零，导致「moov 在尾 + 无 Range」的片子永远播不出来（用户报「有时有
+      // 有时没有」）。现改为：无帧期间报缓冲进度，20s 仍无帧交原生播放器兜底。
+      // 断言随之改写——是实现按产品要求换了做法，不是实现出错。
       check(/NO_FRAME_WATCHDOG_MS\s*=\s*\d+/.test(js), '有「取不到画面」看门狗常量');
       check(/framesDrawn/.test(js) && /readyState\s*>=\s*2/.test(js), '按真实可绘制帧计数（不看是否调用过 render）');
       check(/_reportNoFrame/.test(js) && /bytes=0-1/.test(js), '失败时探测 HTTP 状态（区分「取不到文件」与「取到了解不出帧」）');
       check(/editor\.preview\.noFrame/.test(js), '失败文案带可诊断字段（HTTP / readyState / video 错误 / 源）');
-      check(/bustUrl\(/.test(js) && /_pv=/.test(js), '首次无帧会换 cache-buster 自动重载一次');
+      check(!/bustUrl/.test(js) && !/_pv=/.test(js), '不再用 cache-buster 重载（它会把已下载字节清零）');
+      check(/NO_FRAME_STALL_MS\s*=\s*\d+/.test(js) && /onStall/.test(js), '无帧超过上限触发兜底（不再无限等）');
+      check(/_bufferState/.test(js) && /onBuffer/.test(js), '无帧期间上报缓冲进度（不再黑屏无解释）');
+      check(/presentNative/.test(js) && /restoreCanvas/.test(js), '原生播放器兜底 + 返回画布（同一个 video 元素）');
+      check(/previewFallback/.test(editor) && /setPreviewBuffer/.test(editor), '编辑器接线缓冲进度/兜底状态');
+      check(/ed-buffer/.test(read(path.join(WEB, 'styles', 'editor.css'))) && /ed-fallback/.test(read(path.join(WEB, 'styles', 'editor.css'))), '缓冲/兜底层有样式');
       check(/'loadeddata'/.test(js), '等的是 loadeddata（有帧）而不是 metadata');
       check(!/'loadedmetadata', finish/.test(js), '不再用 loadedmetadata 提前放行（会导致帧未解码就渲染 → 黑）');
       check(/left:-9999px/.test(js) && /cssText/.test(js), 'video 宿主改为「移出视口但保留布局」，不再 display:none');

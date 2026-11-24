@@ -15,15 +15,16 @@ import { t as tr } from '../i18n/index.js';
 
 const LUT_SIZE = 17;
 const FALLBACK_F = 0.4;
-// 预览「静默黑屏」看门狗：见构造函数里的说明。
+// 预览「无画面」分级（2026-11-24 重写，见构造函数里的说明）：
+//   8s 还没出帧 → 报缓冲进度（不碰 src，不丢已经下载的字节）
+//   20s 还没出帧 → 报一次诊断，并把画面交给原生 <video> 兜底（同一个元素，不重新下载）
 const NO_FRAME_WATCHDOG_MS = 8000;
+const NO_FRAME_STALL_MS = 20000;
 
-// 给媒体 URL 加一次性 cache-buster（用于自动重载）。
-function bustUrl(url) {
-  const u = String(url || '');
-  if (!u) return u;
-  return u + (u.indexOf('?') >= 0 ? '&' : '?') + '_pv=' + Date.now();
-}
+// 隐藏 video 的样式：移出视口但仍参与布局与解码。
+// 2026-11-24：原来这里是 display:none —— 部分 Chrome 会因此推迟解码，readyState 卡在 0/1。
+const HIDDEN_VIDEO_STYLE = 'position:absolute;left:0;top:0;width:2px;height:2px;'
+  + 'opacity:0.01;pointer-events:none;display:block;';
 
 const lutDataCache = new Map(); // JSON(adjust) -> Promise<Uint8Array|null>
 
@@ -128,11 +129,17 @@ export class PreviewEngine {
     //
     // 机理：`_upload()` 对 readyState < 2 的视频直接 return，画布就一直停在初始的
     // 1x1 黑色纹理上；整条链路不抛异常，所以既没有 onError 也没有提示 —— 用户只能看到黑。
-    // 现在：8s 内一帧都没画出来 → 先自动换 cache-buster URL 重载一次（治「缓存里存了坏响应」
-    // 与「上次加载中断」）→ 仍无帧 → 把 HTTP 状态 / readyState / video 错误码交给 UI 显示。
+    //
+    // 2026-11-24 重写：旧版「8s 换 cache-buster URL 重载」会把**已经下载的字节清零**，
+    // 于是「需要整条下载」的片子（moov 在文件尾 + 服务端不支持 Range）永远播不出来，
+    // 表现为「同一个文件有时有画面、有时没有」。现在：
+    //   8s 起：只报缓冲进度（onBuffer），src 一动不动；
+    //   20s 仍无帧：报一次诊断（带 HTTP/readyState/错误码）并触发 onStall，
+    //              由编辑器把同一个 <video> 摆进预览框，用原生控件播（不重新下载）。
     this.framesDrawn = 0;
     this.watchdog = null;
-    this.recoveredOnce = false;
+    this.stallReported = false;
+    this.nativeMode = false;
     this.texCache = new Map(); // LUT key -> WebGLTexture
     this.audioEls = [];
     this.audioPlan = [null, null];
@@ -240,7 +247,7 @@ export class PreviewEngine {
       // 注意：crossOrigin 不在这里固定成 anonymous，改到 _cue() 里按「是否跨域」决定。
       // 同源媒体强制走 CORS 模式没有任何好处，反而在个别浏览器/扩展组合下会让
       // <video> 直接加载失败（表现为预览黑屏）。
-      v.style.display = 'none';
+      v.style.cssText = HIDDEN_VIDEO_STYLE;
       v.addEventListener('error', () => {
         const e = v.error;
         // 只传 ASCII 错误码，文案交给 i18n（strict 模式禁止代码内硬编码中文）。
@@ -408,27 +415,90 @@ export class PreviewEngine {
     this._clearWatchdog();
     if (this.destroyed || !this.segments.length) return;
     const armedAt = this.framesDrawn;
-    this.watchdog = setTimeout(() => {
+    const startedAt = Date.now();
+    const tick = () => {
       this.watchdog = null;
-      if (this.destroyed || this.framesDrawn > armedAt) return;
+      if (this.destroyed) return;
+      // 已经出帧：收掉缓冲提示，结束看门。
+      if (this.framesDrawn > armedAt) { this._emitBuffer(null); return; }
       const seg = this._seg();
       if (!seg) return;
-      if (!this.recoveredOnce) {
-        this.recoveredOnce = true;
-        // 自动救一次：换 cache-buster 重载（命中「缓存里存了坏响应」这类现场）。
-        const slot = this.slots[this.active];
-        slot.src = null;
-        this._cue(0, { ...seg, url: bustUrl(seg.url) }, this._localOf(this.global))
-          .then(() => {
-            if (this.destroyed) return;
-            this._render();
-            this._armWatchdog();
-          })
-          .catch(() => {});
-        return;
+      const slot = this.slots[this.active];
+      const v = slot && slot.video;
+      // 媒体元素自己报错：交给 error 事件（已带 MEDIA_ERR），别在这里重复报。
+      if (v && v.error) { this._emitBuffer(null); return; }
+      // 暂停态且此前出过帧：不是「加载不出来」，是「没在播」，别误报。
+      if (!this.playing && this.framesDrawn > 0) return;
+      const elapsed = Date.now() - startedAt;
+      if (elapsed >= NO_FRAME_WATCHDOG_MS) this._emitBuffer(this._bufferState(v));
+      if (elapsed >= NO_FRAME_STALL_MS && !this.stallReported) {
+        this.stallReported = true;
+        // 仍然把「为什么没画面」交出去（HTTP / readyState / 错误码 / 源），保留可诊断性。
+        this._reportNoFrame(seg);
+        if (this.opts.onStall) {
+          try { this.opts.onStall({ url: seg.url, readyState: v ? v.readyState : -1 }); } catch (e) { /* ignore */ }
+        }
+        return; // 交棒给原生播放器；不再自动重载
       }
-      this._reportNoFrame(seg);
-    }, NO_FRAME_WATCHDOG_MS);
+      this.watchdog = setTimeout(tick, 1000);
+    };
+    this.watchdog = setTimeout(tick, 1000);
+  }
+
+  // 当前片段的缓冲进度（0~100）。只读状态，不发请求。
+  _bufferState(v) {
+    const seg = this._seg();
+    const inSec = seg ? Number(seg.inSec) || 0 : 0;
+    const outSec = seg ? Number(seg.outSec) || 0 : 0;
+    let bufferedEnd = 0;
+    try {
+      const b = v && v.buffered;
+      for (let i = 0; b && i < b.length; i++) bufferedEnd = Math.max(bufferedEnd, b.end(i));
+    } catch (e) { /* ignore */ }
+    const span = Math.max(0.01, outSec - inSec);
+    const pct = Math.max(0, Math.min(100, Math.round(((bufferedEnd - inSec) / span) * 100)));
+    return {
+      pct,
+      seconds: Math.max(0, bufferedEnd - inSec),
+      readyState: v ? v.readyState : -1,
+      networkState: v ? v.networkState : -1
+    };
+  }
+
+  _emitBuffer(state) {
+    if (!this.opts.onBuffer) return;
+    try { this.opts.onBuffer(state); } catch (e) { /* ignore */ }
+  }
+
+  // ---------- 原生播放器兜底 ----------
+  // 把正在用的那个 <video> 原样摆进预览框：沿用已缓冲的字节，不新建元素、不重新下载。
+  // 用于「服务器不支持分段 + 文件 moov 在尾」这类必须整条下载、画布长时间取不到帧的现场。
+  presentNative(hostEl) {
+    const slot = this.slots[this.active];
+    if (!slot || !slot.video || !hostEl) return false;
+    const v = slot.video;
+    this.nativeMode = true;
+    try { this.pause(); } catch (e) { /* ignore */ }
+    v.controls = true;
+    v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;'
+      + 'background:#000;object-fit:contain;display:block;z-index:4;';
+    try { hostEl.appendChild(v); } catch (e) { /* ignore */ }
+    try { v.play().catch(() => {}); } catch (e) { /* ignore */ }
+    this._emitBuffer(null);
+    return true;
+  }
+
+  // 回到画布预览（时间线/转场/调节重新生效）。
+  restoreCanvas() {
+    const slot = this.slots[this.active];
+    this.nativeMode = false;
+    if (!slot || !slot.video) return;
+    const v = slot.video;
+    v.controls = false;
+    try { v.pause(); } catch (e) { /* ignore */ }
+    v.style.cssText = HIDDEN_VIDEO_STYLE;
+    if (this.host) { try { this.host.appendChild(v); } catch (e) { /* ignore */ } }
+    if (!this.destroyed) this._render();
   }
 
   // 把「为什么没画面」讲清楚：先分清是取不到文件（HTTP）还是取到了解不出帧（解码/readyState）。
@@ -550,6 +620,10 @@ export class PreviewEngine {
       slot.lutTex = null;
       slot.ready = false;
       v.src = seg.url;
+      // 换了真实素材：重新计时（上一段的无帧诊断不会串到这一段）。
+      this.stallReported = false;
+      this._emitBuffer(null);
+      this._armWatchdog();
       // 2026-11-21：只有真正跨域的素材才开 CORS 模式。
       // 同源（本站 /output/*）若仍写 crossOrigin='anonymous'，浏览器会按 CORS 模式取流，
       // 一旦响应没带 Access-Control-Allow-Origin（登录墙中间件/代理转发很容易漏），
