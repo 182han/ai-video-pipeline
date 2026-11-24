@@ -4924,3 +4924,72 @@ boxes= ftyp@0.0 > moov@0.0 > free@0.3 > mdat@0.3
   （`src/videoProcessor.js` 的 mtime 晚于进程启动）。`web/**` 是静态下发、刷新即生效；
   `-movflags +faststart` 要重启（或线上发版）才对**新产物**生效。
 - 线上未发版；反代配置未改（服务器不在本机）。
+
+## 2026-11-24（晚）· 线上验收记录：剪辑台黑屏问题关闭（关闭上一节两条「未验证」）
+
+环境：`https://aivideo-demo-b.whaletv.com`，部署提交 **`326b6ed`**，容器已重建并重启。
+本节全部是**部署后实测**，不是推断。
+
+### 1. 反代分片（已修）
+
+```
+GET /login.html      Range: bytes=0-1  → 206  Content-Range: bytes 0-1/30920  （body 2 字节）
+GET /app/src/app.js  Range: bytes=0-1  → 206
+```
+改前同一请求是 `200 + content-length: 30920`（整条返回）。运维在反代加了
+`proxy_set_header Range $http_range;` 与 `If-Range`。
+
+### 2. 存量片（已修，49 条）
+
+用「容器内 ffmpeg `-c copy -movflags +faststart`」逐条 remux，先 `*.pre-faststart.bak` 再替换：
+
+```
+== /app/output: ok=4  bad=0 ==
+== /app/clips:  ok=45 bad=0 ==
+复检（同一条扫描命令）：0 条 NEED
+```
+（`output` 预演是 5 条，其中 `task_mwu4luj5_7a8t_final.mp4` 在单文件验证时已先修，故批量是 4 条。）
+
+### 3. 线上前端 = 新代码（已确认）
+
+只读拉取线上静态文件核对：
+
+```
+engine.js  presentNative=true  _bufferState=true  NO_FRAME_STALL_MS=true  bustUrl=已移除
+editor.js  previewFallback=true  setPreviewBuffer=true
+editor.css .ed-buffer / .ed-fallback 均有
+i18n       studio.preview.buffering 有
+```
+
+### 4. 人眼验收（正常网络）
+
+- 无痕窗口（冷缓存）首次打开 `proj_mwu3jwf6z0bp`：**直接出画面**（不需刷新）；
+- 播放：**能连续播**（不是播一下停）；
+- 拖动时间轴进度条：**能跳**；
+- 结论：**正常网络下任何人打开都能播**，用户要求达成。
+
+### 5. 极慢网结论（3G）——物理限制，不是缺陷
+
+Slow 3G（≈0.4 Mbps）下实测：出现「正在缓冲」→ 20s 自动切原生播放器 → 出了画面但播不流畅、
+拖动无反应。
+
+原因：这条片子 7.8MB / 28s ≈ **2.2 Mbps**，3G 只有 **0.4 Mbps**，**低于码率**，任何播放器都
+无法连续播；此前建议的 1 Mbps 同样低于码率（该测法不严谨，纠正并记录）。因此验收口径应为
+**≥ 视频码率（约 3~5 Mbps，即 4G/宽带）**，不是 3G。
+
+### 6. 遗留（体验补丁，攒到下次功能版）
+
+1. 没有元数据时显示「正在缓冲…（等待数据）」，不要显示假的 `0%`；
+2. 切原生播放器后隐藏红字（诊断只写 Console），并把「返回画布预览」改成「重试画布预览」；
+3. 兜底阈值 20s → 12s。
+
+三条都不改善 3G 播放（物理限制），只让提示更准确。
+
+### 7. 清理与未验证
+
+- **待清理**：49 个 `*.pre-faststart.bak` + 1 个 `*.orig.mp4`（约 0.5GB），删前需用户确认；
+- **未验证**：发版后**新生成**的成片是否真的 faststart——需要一次真实渲染（会计费/耗时段），
+  本轮未跑；代码路径已由本机 `transcode()` / `makeSeamlessLoop()` 实测 box 顺序
+  `ftyp > moov > free > mdat` 覆盖。
+- 3G 的「播放不流畅」不列为缺陷，如需支持低码率网络，应另立「多码率/低清转码」需求，
+  不是本次修复范围。
