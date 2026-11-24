@@ -4753,3 +4753,117 @@ ffmpeg version 5.1.9-0+deb12u1 Copyright (c) 2000-2026 the FFmpeg developers
   网络请求输出，按本仓库口径只算「口头确认」，不算「实测数据」。
 - 容器 ffmpeg 为 **5.1.9**（本地为 8.1）：`eq` / `colorbalance` 的滤镜参数在两版语义一致，
   但本轮只在页面侧确认结果，没有做 PSNR/色差对比。
+
+## 2026-11-24（晚）· 线上剪辑台「预览取不到画面」：反代吞掉 Range + 成片未 faststart（两层根因）
+
+用户原话（剪辑台预览框底部诊断条，照录）：
+
+> 预览取不到画面（HTTP 200 video/mp4；readyState=0；video 错误=none；源=https://aivideo-demo-b.whaletv.com/output/task_mwu4luj5_7a8t_final.mp4）。已自动重载一次仍失败，请把这条信息反馈给研发。
+
+### 一句话结论
+
+不是编码不支持、不是文件损坏、也不是登录态掉了。是**服务器没把视频「分片」给浏览器**（所有
+媒体请求都回 `200` 全量），而**这些成片的元数据（`moov`）在文件末尾**；浏览器必须整条下载完
+才知道时长/尺寸，8 秒看门狗到点就报「取不到画面」。两层都要修，只修一层仍会复发。
+
+### 根因（两层，缺一仍会复发）
+
+1. **反代层：`Range` 头没有到后端。** 前端诊断探针发的就是 `Range: bytes=0-1`
+   （`web/src/preview/engine.js:443-447`），正常应回 `206 + Content-Range`；线上回的是 `200` 全量。
+   **诊断里那句「HTTP 200」本身就是证据**——它不是「文件没问题」，而是「服务器不认分片」。
+2. **成片层：导出没有 `-movflags +faststart`。** `moov` 排在 `mdat`（画面数据）之后，
+   浏览器要读尾部才能开始播；没有 Range 就只能等整条下完。
+
+`<video>` 的 `error=none` + `readyState=0` 正好对应「还在下载、还没拿到元数据」，
+所以前端一个媒体错误码都收不到——它只能等（`NO_FRAME_WATCHDOG_MS = 8000`，`engine.js:19`）。
+
+### 实测证据（全部只读，无计费、无登录）
+
+**A. 同一条请求，本机 206 / 线上 200（决定性对照）**
+
+```
+# 本机 3001（当前代码、运行中）
+GET /login.html  Range: bytes=0-99
+→ 206  bytes=100  Content-Range: bytes 0-99/30920
+
+# 线上 https://aivideo-demo-b.whaletv.com（同一份代码）
+GET /login.html      Range: bytes=0-1
+→ 200  content-length: 30920  accept-ranges: bytes  server: openresty
+GET /app/src/app.js  Range: bytes=0-1
+→ 200  content-length: 2465
+```
+
+`/app/src/app.js` 也一样是 200 → 不是媒体路由特例，是**整个反代层**把 `Range` 吞了
+（后端 Express/send 支持分片，本机 206 就是证据）。线上还照样回 `Accept-Ranges: bytes`：
+**声明支持却不兑现**，浏览器于是按「支持分片」去要尾部，每次拿回一整条 200。
+
+**B. 线上 `/output` 未登录 401，不是本次原因**
+
+```
+GET /output/task_mwu4luj5_7a8t_final.mp4   （无 cookie）
+→ 401 {"error":"未登录","code":"AUTH_REQUIRED"}   x-powered-by: Express
+```
+
+这是红线 17 要求的行为；`<video>` 是同源请求、自带 cookie，所以登录后拿到的是 200。
+
+**C. 本地成片顶层 box 顺序（决定能否边下边播）**
+
+```
+task_muknu3kq_tp5r_final.mp4    2.3MB  ftyp > free > mdat > moov   moov@99.8%
+task_mvgw4hbo_ajuc_final.mp4    2.8MB  ftyp > free > mdat > moov   moov@99.8%
+task_mvhlxnm7_1mch_final.mp4   11.0MB  ftyp > free > mdat > moov   moov@99.9%   （配乐前母版）
+task_mvhlxnm7_1mch_final.bgm.mp4 12.1MB ftyp > moov > free > mdat              （混流后）
+task_mwt21q0g_u3zo_final.mp4   82.8MB  ftyp > moov > free > mdat              （混流后）
+```
+
+对应代码：`src/videoProcessor.js:464 transcode()` 与 `:548 _makeLoopFFmpeg()` 都**没有**
+`-movflags +faststart`；有 faststart 的是 `src/processors/audioMixer.js:284` / `:625` 与
+`src/processors/transitionMixer.js:283`。所以**配乐过的成片能边下边播，没配乐的就是 moov 在尾**。
+
+**D. 交叉验证**：上一节「上传后验收」里唯一确认能播的 4:49 那条是
+`task_mwt21q0g_u3zo_final.mp4`（288.83s / 82.8MB）——恰好是 faststart 那条；
+另外两条非 faststart 的只有 10.1s / 11.5s（2.4 / 2.9MB），整条下完也就一秒，所以看不出来。
+
+**复现命令（不用任何自研脚本）**
+
+```bash
+grep -abo moov <成片>.mp4 | head -1        # 偏移≈文件大小 → moov 在尾（未 faststart）
+ffprobe -v error -show_entries format=duration,size -of default=nw=1 <成片>.mp4
+curl -s -o /dev/null -D - -H 'Range: bytes=0-1' \
+  http://127.0.0.1:3001/login.html                                   # 期望 206
+curl -s -o /dev/null -D - -H 'Range: bytes=0-1' \
+  https://aivideo-demo-b.whaletv.com/login.html                      # 线上实测 200（应为 206）
+```
+
+### 修法（1 + 2 必须都做；3 是体验补丁）
+
+1. **运维（根治，只改 nginx，不动代码）**：让 openresty 透传分片头，并确认 WAF/防盗链模块
+   没有清空它们。改完验收必须看到 206：
+
+   ```nginx
+   proxy_set_header Range $http_range;
+   proxy_set_header If-Range $http_if_range;
+   # 若有 proxy_cache：proxy_force_ranges on;
+   ```
+
+2. **研发（防复发，换任何代理都能播）**：`transcode()` 与 `_makeLoopFFmpeg()` 的输出加
+   `-movflags +faststart`，与 audioMixer/transitionMixer 对齐。只影响新产物；
+   旧成片可用 `ffmpeg -i in.mp4 -c copy -movflags +faststart out.mp4` 秒级 remux 修复（不重编码）。
+
+3. **前端（可选，减少误判）**：诊断探针拿到 `200`（而非 `206`）时单独归类成
+   「服务器不支持分段请求，视频需整段下载」；`networkState=LOADING` 时显示缓冲进度，
+   而不是 8s 到点一律判失败。
+
+### 影响面
+
+- 线上**所有非 faststart 成片**（大概率＝没配乐的全部），在库页 / 剪辑台 / 历史抽屉里都无法
+  即时播放；文件越大越明显（4:49 的 87MB 基本必黑）。
+- 片段（clips）同样 `moov` 在尾，但只有几百 KB ~ 几 MB，整条下完就能播，所以用户的感觉会是
+  「片段能看、成片不能看」。
+
+### 未验证（不要当成已修）
+
+- 失败的 `task_mwu4luj5_7a8t_final.mp4` 本体**没拿到**（`/output` 需登录，本次只探到 401）；
+  它的 box 顺序是按同代码路径**推断**，未直接实测。拿到登录态后请补一条 `grep -abo moov`。
+- 反代为什么吞 `Range` **未看服务器配置**（不在本机）；上面给的是定位命令与判据。
+- 未在线上登录态复测。修完要一次真实浏览器验收：剪辑台打开该成片，出画面且首帧 < 2s。
