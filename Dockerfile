@@ -67,9 +67,11 @@ RUN mkdir -p clips output data/tasks data/trash data/library data/photos \
 
 ENV NODE_ENV=production
 ENV PORT=3001
-# 镜像内 ffmpeg 在 PATH 里，不要指定绝对路径
-ENV FFMPEG_PATH=
-ENV FFPROBE_PATH=
+# 镜像内 ffmpeg 由 apt 装在 /usr/bin，这里显式给绝对路径，别留空。
+# 2026-11-24 事故：留空 → config.FFMPEG_PATH='' → 手动调色（photoAdjust）与
+# 出图自动调色（autoGrade）拼出 "" 命令，线上报「调色失败：缺少 ffmpegPath」。
+ENV FFMPEG_PATH=/usr/bin/ffmpeg
+ENV FFPROBE_PATH=/usr/bin/ffprobe
 
 EXPOSE 3001
 

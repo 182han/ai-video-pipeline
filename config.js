@@ -34,7 +34,10 @@
 const imageGrade = require('./src/imageGrade');
 
 // 解析项目内自带的 ffmpeg/ffprobe。
-// 找不到时返回空字符串，让调用方回退到系统 PATH（保持云上 Linux 容器行为不变）。
+// 找不到时返回空字符串，由下面的 FFMPEG_PATH 再退回裸命令名（PATH）。
+// 2026-11-24 事故：只写 `env(...) || resolveBundled(...)` 时，Docker 镜像（apt 装 ffmpeg、
+// 内置二进制被 .dockerignore 排除）拿到空串，photoAdjust / autoGrade 直接拼出 "" 命令，
+// 线上「手动调色」与「出图自动调色」全挂。必须在配置层兜底成 'ffmpeg'。
 // 注意：这里只做「文件存在」判断，不执行 -version，避免每次 require config 都拉起进程。
 function resolveBundled(binName) {
   const fs = require('fs');
@@ -275,8 +278,8 @@ module.exports = {
   // 项目内自带的那份是 Windows 静态构建，随仓库一起分发（见 app/tools/ffmpeg/），
   // 好处是不依赖开发者机器上装没装 ffmpeg，也不用往系统 PATH 里塞东西。
   // 云上 Linux 容器建议留空 PATH 里 apt install ffmpeg。
-  FFMPEG_PATH: env('FFMPEG_PATH') || resolveBundled('ffmpeg'),
-  FFPROBE_PATH: env('FFPROBE_PATH') || resolveBundled('ffprobe'),
+  FFMPEG_PATH: env('FFMPEG_PATH') || resolveBundled('ffmpeg') || 'ffmpeg',
+  FFPROBE_PATH: env('FFPROBE_PATH') || resolveBundled('ffprobe') || 'ffprobe',
 
   // ===== 生成参数 =====
   GENERATION: {

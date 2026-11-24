@@ -288,6 +288,12 @@ const SUITES = [
     desc: '英文界面数据零中文（E11）：任务名/图片库提示词离线解析 + 英文占位，不联网不花钱'
   },
   {
+    name: 'ffmpeg-resolution',
+    script: 'verify-ffmpeg-resolution.js',
+    group: 'fast',
+    desc: 'ffmpeg/ffprobe 路径解析（零 spawn）：无内置二进制时兜底成裸命令名、裸名按 PATH 解析、空值仍明确报错'
+  },
+  {
     name: 'recycle',
     script: 'verify-recycle.js',
     group: 'fast',

@@ -154,11 +154,54 @@ function assertReadableFile(filePath, label) {
   return st;
 }
 
-function assertFfmpeg(ffmpegPath) {
-  if (!ffmpegPath || typeof ffmpegPath !== 'string') {
-    throw ffmpegNotFound('缺少 ffmpegPath（应由调用方传入 config.FFMPEG_PATH）');
+// PATH 查找：容器里 ffmpeg 是 apt 装的，config.FFMPEG_PATH 可能只是一个裸命令名 'ffmpeg'。
+// 2026-11-24 线上事故：此前 assertFfmpeg 只接受可 stat 的路径，裸名会被 path.resolve 成
+// <cwd>/ffmpeg 再 stat 失败，于是报「缺少 ffmpegPath」——线上手动调色全挂。
+// Windows 还要按 PATHEXT 补 .EXE/.CMD 等后缀。纯 fs 判断，不拉起进程。
+function resolveOnPath(cmd) {
+  const name = String(cmd || '').trim();
+  if (!name) return null;
+  const dirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  const exts = process.platform === 'win32'
+    ? [''].concat(String(process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean))
+    : [''];
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const candidate = path.join(dir, name + ext);
+      try {
+        if (fs.statSync(candidate).isFile()) return candidate;
+      } catch (e) { /* 这个目录没有，继续找 */ }
+    }
   }
-  const resolved = path.resolve(ffmpegPath);
+  return null;
+}
+
+/**
+ * 解析 ffmpeg 可执行文件（纯路径解析，不执行）。
+ * @param {string} ffmpegPath 绝对/相对路径，或裸命令名（如 'ffmpeg'）
+ * @returns {string|null} 绝对路径；空值或 PATH 上找不到时返回 null
+ */
+function resolveFfmpegPath(ffmpegPath) {
+  const raw = ffmpegPath == null ? '' : String(ffmpegPath).trim();
+  if (!raw) return null;
+  if (!/[\\/]/.test(raw)) return resolveOnPath(raw);
+  return path.resolve(raw);
+}
+
+function assertFfmpeg(ffmpegPath) {
+  const raw = ffmpegPath == null ? '' : String(ffmpegPath).trim();
+  if (!raw) {
+    throw ffmpegNotFound('缺少 ffmpegPath（config.FFMPEG_PATH 为空，且没有回退到 PATH 上的 ffmpeg）');
+  }
+  // 裸命令名：按 PATH 找真实文件，不能直接 path.resolve（会得到 <cwd>/ffmpeg）
+  if (!/[\\/]/.test(raw)) {
+    const hit = resolveOnPath(raw);
+    if (!hit) {
+      throw ffmpegNotFound(`PATH 上找不到 ffmpeg: ${raw}（PATH=${String(process.env.PATH || '').slice(0, 200)}）`);
+    }
+    return hit;
+  }
+  const resolved = path.resolve(raw);
   let st = null;
   try {
     st = fs.statSync(resolved);
@@ -410,5 +453,6 @@ module.exports = {
   normalizeParams,
   buildFilter,
   applyToPhoto,
-  revertToOriginal
+  revertToOriginal,
+  resolveFfmpegPath
 };

@@ -380,6 +380,29 @@ function main() {
   ok('缺 ffmpeg 的错误码可识别（E_FFMPEG_NOT_FOUND）',
     !!ffErr && ffErr.code === 'E_FFMPEG_NOT_FOUND', ffErr ? ffErr.code : '未抛错');
 
+  // 裸命令名：容器里 ffmpeg 由 apt 装在 PATH 上，config.FFMPEG_PATH 可能是 'ffmpeg'。
+  // 2026-11-24 修前：assertFfmpeg 只接受可 stat 的路径，裸名被 path.resolve 成
+  // <cwd>/ffmpeg 再 stat → 报「缺少 ffmpegPath」，线上手动调色全挂。
+  const binDir = path.join(APP_DIR, 'tools', 'ffmpeg', 'bin');
+  const oldPath = process.env.PATH;
+  const dirBare = tmpDir('bare-name');
+  let bareResult = null;
+  let bareErr = null;
+  try {
+    process.env.PATH = binDir + path.delimiter + (oldPath || '');
+    bareResult = photoAdjust.applyToPhoto({
+      photo: { id: 'p8' }, params: { brightness: 20 }, outDir: dirBare,
+      ffmpegPath: 'ffmpeg', originalPath: original
+    });
+  } catch (e) {
+    bareErr = e;
+  } finally {
+    process.env.PATH = oldPath;
+  }
+  ok('ffmpegPath 传裸命令名 "ffmpeg"（PATH 上可找到）也能调色',
+    !!bareResult && bareResult.ok === true && fs.existsSync(bareResult.filePath),
+    bareErr ? `${bareErr.code}: ${bareErr.message.slice(0, 80)}` : `产物 ${bareResult && bareResult.version}`);
+
   const missingOriginal = path.join(TMP_ROOT, 'missing.png');
   const missErr = expectThrow(() => photoAdjust.applyToPhoto({
     photo: { id: 'p7' }, params: { brightness: 50 }, outDir: dirNeg,

@@ -4595,3 +4595,57 @@ worker 里 execSync(stdio:'ignore') → 成功
   若出现 `2.41-12+deb13u*` 或 `*t64` 包，说明 trixie 的包漏进来了，该镜像不能用。
 - `npm install` 没有单独计时（日志无输出）。若换源后仍慢，下一步给 npm 加国内镜像
   （`--build-arg NPM_REGISTRY=https://registry.npmmirror.com`，需同时改 Dockerfile 与 compose）。
+
+## 2026-11-24 · 线上「手动调色」100% 失败：容器里 config.FFMPEG_PATH 是空串（已修）
+
+### 现象
+
+部署实例（Docker）库存图片页点「应用」→ 502，界面红字：
+
+```
+调色失败：缺少 ffmpegPath（应由调用方传入 config.FFMPEG_PATH）
+```
+
+同一台机器上「出图自动调色」也会坏（命令被拼成 `"" -y ...`，报「ffmpeg 解码失败」），
+而视频流水线、质检、配乐全部正常——所以很容易被误判成「调色功能没接线」。
+
+### 根因（证据链）
+
+1. `Dockerfile:71` `ENV FFMPEG_PATH=`（刻意留空，注释写「镜像内 ffmpeg 在 PATH 里」）；
+2. `.dockerignore:54` 排除 `tools/ffmpeg/bin`，所以 `config.js` 的 `resolveBundled('ffmpeg')` 返回 `''`；
+3. `config.js:278` `env('FFMPEG_PATH') || resolveBundled('ffmpeg')` = `'' || ''` = **空串**；
+4. `server.js:1440/1495` 把 `config.FFMPEG_PATH` 原样传给 `photoAdjust`；
+5. `src/processors/photoAdjust.js:157` 的 `assertFfmpeg('')` 直接抛 `E_FFMPEG_NOT_FOUND`。
+
+**为什么只有调色坏**：其它 8 处 ffmpeg 消费者都写了 `config.FFMPEG_PATH || 'ffmpeg'`
+（`videoProcessor.js:24`、`qualityChecker.js:14`、`audioMixer.js:213/369/630`、
+`transitionMixer.js:49`、`waveform.js:32`、`generators/mock.js:127`）；
+`photoAdjust` 与 `autoGrade.js:38/97` 是仅有的两处直接使用、不接受空值的地方。
+
+### 改法
+
+- `config.js`：`FFMPEG_PATH` / `FFPROBE_PATH` 增加第三级兜底 `|| 'ffmpeg'` / `|| 'ffprobe'`
+  （配置层永远不再返回空串）。
+- `src/processors/photoAdjust.js`：新增 `resolveFfmpegPath()`，裸命令名按 `PATH` 查找真实文件
+  （Windows 补 `PATHEXT` 后缀）；`assertFfmpeg` 空值仍明确报错，不静默放行。
+- `Dockerfile`：`ENV FFMPEG_PATH=/usr/bin/ffmpeg`、`FFPROBE_PATH=/usr/bin/ffprobe`（显式优先）。
+- `.env.example`：写清「留空 = 内置 → PATH，解析结果不会是空串」。
+
+### 实测
+
+| 项 | 结果 |
+|---|---|
+| 修复前（HEAD 的 `photoAdjust`，裸名 `ffmpeg`） | `E_FFMPEG_NOT_FOUND` / `ffmpeg 不存在: <cwd>\ffmpeg`（负向证据，已复现） |
+| 新增 `scripts/verify-ffmpeg-resolution.js`（零 spawn，11 项） | **11 通过 / 0 失败** |
+| 其中「无内置二进制 → 兜底裸名」 | `FFMPEG_PATH="ffmpeg"`、`FFPROBE_PATH="ffprobe"` |
+| 其中「本机有内置二进制」 | `C:\...\tools\ffmpeg\bin\ffmpeg.exe`（零回归） |
+| `verify-i18n --strict` | 12 通过 / 0 失败 |
+
+### 未验证 / 已知
+
+- **容器内实际调色未跑**（本机没有 docker）：需在部署机执行
+  `docker compose exec app node -e "console.log(require('./config').FFMPEG_PATH)"`，
+  期望 `/usr/bin/ffmpeg`，再点一次「应用」确认 200。
+- 本沙箱**禁止任何子进程 spawn**（`spawnSync(process.execPath,['-v'])` 也是 EPERM），
+  因此 `verify-photo-adjust.js` 的「真 ffmpeg 端到端」断言本轮**未能复跑**，标「未验证」；
+  该套件新增的「裸命令名也能调色」断言留待可 spawn 的环境执行。
