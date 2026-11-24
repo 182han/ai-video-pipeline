@@ -491,7 +491,12 @@ class VideoProcessor {
     const baseVf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`;
     const vf = adjustFilter ? `${adjustFilter},${baseVf}` : baseVf;
 
-    const cmd = `"${FFMPEG_PATH}" -y -i "${inputPath}" -vf "${vf}" -c:v ${codec} -crf 23 -preset medium -r ${fps} -c:a aac -b:a 128k -pix_fmt yuv420p "${outputPath}"`;
+    // 2026-11-24：必须 faststart。
+    // 默认 ffmpeg 把 moov 写在文件尾；浏览器要读到尾部才知道时长/尺寸，
+    // 服务端若不支持 Range（反代吞掉 Range 就会这样），播放器只能把整条下完才出第一帧 ——
+    // 线上剪辑台「28 秒成片黑屏、时好时坏」就是这么来的。
+    // 加 -movflags +faststart 把 moov 挪到文件头，读开头 1~2MB 即可起播（与 audioMixer/transitionMixer 一致）。
+    const cmd = `"${FFMPEG_PATH}" -y -i "${inputPath}" -vf "${vf}" -c:v ${codec} -crf 23 -preset medium -r ${fps} -c:a aac -b:a 128k -pix_fmt yuv420p -movflags +faststart "${outputPath}"`;
 
     try {
       const run = adjustCwd ? await this._runFFmpegAsync(cmd, { cwd: adjustCwd }) : await this._runFFmpegAsync(cmd);
@@ -593,8 +598,10 @@ class VideoProcessor {
       ? '-map "[a]" -c:a aac -b:a 128k'
       : '-an';
 
+    // 2026-11-24：同 transcode —— 循环母版也可能被直接当交付物（补跑/降级档位），
+    // 一律写 faststart，避免「moov 在尾 + 无 Range = 整条下完才能播」。
     const cmd = `"${FFMPEG_PATH}" -y -i "${inputPath}" -filter_complex "${filterComplex}" `
-      + `-map "[v]" ${audioMap} -c:v libx264 -crf 23 -preset medium -pix_fmt yuv420p "${outputPath}"`;
+      + `-map "[v]" ${audioMap} -c:v libx264 -crf 23 -preset medium -pix_fmt yuv420p -movflags +faststart "${outputPath}"`;
 
     try {
       // 2026-11-23：改走 worker（异步）。原 _execText 是同步 execSync，循环编码期间会占死主线程。
