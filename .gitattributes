@@ -1,0 +1,6 @@
+# Docker 构建输入必须是 LF：
+#  - sources.list：apt 不接受 CRLF（报 "Malformed entry"）
+#  - Dockerfile：RUN 里的反斜杠续行遇到 CRLF 会把 \r 留在命令行里，shell 直接报错
+# 本仓库 core.autocrlf=true，Windows 检出默认转成 CRLF，所以这两个文件单独钉死。
+sources.list text eol=lf
+Dockerfile text eol=lf

@@ -4529,3 +4529,66 @@ worker 里 execSync(stdio:'ignore') → 成功
 - **未在服务进程里做端到端 HTTP 并发验证**：本机 `spawn` EPERM，
   `runFFmpegArgs`（最终大拼接，用 spawn）在这台机器上跑不了；需要用户在真实服务里跑一条任务确认。
 - 转码/循环的真实长片耗时未回归（没有 30 分钟素材）；本次只验到 4 秒切片与流程一致性。
+
+## 2026-11-24 · Docker 构建 20 分钟：apt 换国内源（顺带修掉 trixie/bookworm 错配）
+
+### 现象
+
+`docker compose up -d --build` 卡在 `[app 2/7] RUN apt-get update && apt-get install -y ffmpeg`，
+实测 `Building 1231.3s (5/11)` 才走到 `COPY . .`。日志里 Get 行全是
+`http://deb.debian.org/debian bookworm/main`，单包速度只有几十 KB/s。
+
+### 原因
+
+- 基础镜像 `node:20-slim` = Debian 12 (bookworm)；`ffmpeg` 的依赖闭包约 50–70 MB，
+  官方源在国内出口下实测中位 3.2 MB/s、单次掉到 0.5 MB/s（见下表）。
+- 期间运维给的 `sources.list` 写的是 **trixie**（Debian 13），与本镜像错配：
+  bookworm 的 ffmpeg 是 `5.1.9` / `libavcodec59` / glibc `2.36`，
+  trixie 是 `7.1.5` / `libavcodec61`，且依赖 `libglib2.0-0t64`、`libplacebo349`、`libc6 2.41`。
+  照抄的两种后果都不可接受：① 依赖不满足直接失败；② **构建还能成功**，但把 trixie 的
+  libc/t64 包一起装了进来，得到一个「12 与 13 混合」的镜像。
+
+### 改法
+
+- 新增 `sources.list`：bookworm / bookworm-updates / bookworm-security（阿里云，http）。
+- Dockerfile：`COPY sources.list /etc/apt/` + `RUN rm -f /etc/apt/sources.list.d/debian.sources`。
+  bookworm 官方镜像是 deb822 的 `debian.sources`，不删掉会两份源同时生效、索引下两遍。
+- 加守卫：`sources.list` 的套件名必须等于 `/etc/os-release` 的 `VERSION_CODENAME`，
+  不一致直接构建失败。以后换 `node:24-slim`（trixie）时，错配会立刻暴露而不是静默装错。
+
+### 实测（2026-11-24，上海联通，单连接，完整下载 8.79MB 的 bookworm `Packages.xz`）
+
+| 源 | 中位 | 3 次采样（MB/s） |
+|---|---|---|
+| 华为云 `repo.huaweicloud.com` | 13.90 MB/s | 13.9 / 15.0 / 12.1 |
+| 清华 `mirrors.tuna.tsinghua.edu.cn` | 13.22 | 11.1 / 13.2 / 13.7 |
+| 腾讯云 `mirrors.tencent.com` | 13.16 | 13.2 / 14.2 / 11.5 |
+| 中科大 `mirrors.ustc.edu.cn` | 11.90 | 11.9 / 11.9 / 3.3 |
+| 北外 `mirrors.bfsu.edu.cn` | 11.18 | 11.2 / 10.4 / 12.0 |
+| 上交 `mirror.sjtu.edu.cn` | 11.15 | 10.7 / 11.6 / 11.1 |
+| 南大 `mirror.nju.edu.cn` | 10.59 | 7.9 / 10.6 / 12.0 |
+| 阿里云 `mirrors.aliyun.com` | 5.06 | 5.1 / 4.9 / 5.5 |
+| 官方 `deb.debian.org` | 3.21 | **0.5** / 3.2 / 6.7 |
+| 网易 `mirrors.163.com` | 0.63 | 基本不可用 |
+
+4 并发聚合：腾讯 19.48 / 清华 16.24 / 华为 14.60 MB/s。
+`Release` 元数据校验：腾讯/阿里/清华均为 `Codename: bookworm` 与 `bookworm-security`，
+安全档案 `Date: 2026-11-23`、`Valid-Until: 2026-11-30`（确认不是废弃镜像）。
+路径可用性：9 个国内源的 bookworm / bookworm-security / Packages / bookworm-updates 全 200。
+
+**选源结论**：10–14 MB/s 属同一档，差异在噪声内；真正的依据是「与服务器同厂商」。
+运维已定阿里云就按阿里云走——本机的阿里云只有 5 MB/s 属路由差异，
+服务器侧若实测慢，只改 `sources.list` 三行的域名即可，其它不用动。
+
+### 未验证 / 已知
+
+- **本机没有 docker**，无法实跑 `docker build`。离线已验证：`sources.list` 是 LF、无 BOM
+  （CRLF 会让 apt 报 `Malformed entry`）；守卫正则的正/负例（bookworm 通过、源写 trixie 被拦、
+  镜像升 trixie 而源没改被拦、写 `stable` 被拦）；续行块内没有 `#` 注释
+  （Docker 会删注释行、把续行打断）。**首次构建请按日志确认**：
+  应看到 `Get:N http://mirrors.aliyun.com/debian bookworm/...`。
+- 判断是否已中招（混合镜像）：`docker run --rm <镜像> cat /etc/debian_version` 应为 `12.*`；
+  `docker run --rm <镜像> dpkg -l libc6 | tail -1` 应为 `2.36-9+deb12u*`。
+  若出现 `2.41-12+deb13u*` 或 `*t64` 包，说明 trixie 的包漏进来了，该镜像不能用。
+- `npm install` 没有单独计时（日志无输出）。若换源后仍慢，下一步给 npm 加国内镜像
+  （`--build-arg NPM_REGISTRY=https://registry.npmmirror.com`，需同时改 Dockerfile 与 compose）。

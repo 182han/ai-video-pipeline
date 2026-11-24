@@ -14,11 +14,29 @@
 
 FROM node:20-slim
 
-# ffmpeg 是硬依赖（拼接/转码/质检都要用），必须装进镜像
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# apt 国内源（方案来自运维，2026-11-24）。
+# sources.list 在本目录，随构建上下文一起 COPY 进镜像；
+# 官方 bookworm 镜像用的是 deb822 的 /etc/apt/sources.list.d/debian.sources，
+# 不删掉的话两份源会同时生效、索引下两遍，所以显式删除。
+# 换源理由与实测对比见 docs/spec/changelog.md 的 2026-11-24 那一节。
+COPY sources.list /etc/apt/
+RUN rm -f /etc/apt/sources.list.d/debian.sources
+
+# ffmpeg 是硬依赖（拼接/转码/质检都要用），必须装进镜像。
+# 第一条 grep 是守卫：sources.list 里的套件名必须等于基础镜像的 VERSION_CODENAME
+# （node:20-slim = bookworm，node:22/24-slim = trixie）。不一致就立刻失败——
+# 否则 apt 会去 trixie 找 ffmpeg，把 trixie 的 libc6 / t64 包一起装进来，
+# 得到一个「12 与 13 混合」的镜像：构建不报错，但体积、可维护性、运行时都不可控。
+RUN set -eu; \
+    grep -q "^deb .*$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release) " /etc/apt/sources.list \
+        || { echo 'ERROR: sources.list 的套件名与基础镜像不一致：' >&2; \
+             grep -E '^(deb|VERSION_CODENAME)' /etc/apt/sources.list /etc/os-release >&2; \
+             exit 1; }; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
       ffmpeg \
-      ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+      ca-certificates; \
+    rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 

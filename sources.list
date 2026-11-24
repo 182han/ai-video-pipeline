@@ -1,0 +1,8 @@
+# Debian bookworm —— node:20-slim 的基础镜像就是这个发行版。
+# 换基础镜像时必须同步改这里：node:22/24-slim 是 trixie，
+# 对应 trixie / trixie-updates / trixie-security。
+# Dockerfile 里有守卫：套件名与 /etc/os-release 的 VERSION_CODENAME
+# 不一致时构建直接失败，不会静默装错发行版的包。
+deb http://mirrors.aliyun.com/debian/ bookworm main non-free non-free-firmware contrib
+deb http://mirrors.aliyun.com/debian/ bookworm-updates main non-free non-free-firmware contrib
+deb http://mirrors.aliyun.com/debian-security bookworm-security main non-free non-free-firmware contrib
