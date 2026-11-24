@@ -4705,3 +4705,51 @@ rename '/app/clips/mock_mwu4j8zg_l0dixb.mp4'
   再点「恢复」→ 文件回到 `clips/`。
 - 跨设备时是**复制**而不是改名：2GB 片段删除会多花一次读写（与文件大小成正比），
   这是不用额外卷/软链的前提下的必然代价；回收站仍受「彻底删除」控制，不会无限增长。
+
+## 2026-11-24（下午）· v1.3.1 上线：容器内探针证据与上一节「未验证」的关闭
+
+上一节两处写了「容器内未实测」，本节用部署后的实测把它关掉（记录的是**命令原始输出**，
+不是复述）。镜像：`company/main` = `f65ae3e`，tag `v1.3.1`，重建后
+`docker compose up -d --build` 成功。
+
+### 探针输出（运维在部署机上执行，只读）
+
+```
+$ docker compose exec app node -e "console.log(require('./config').FFMPEG_PATH)"
+ffmpeg
+
+$ docker compose exec app node -e "const p=require('./src/processors/photoAdjust');console.log('resolveFfmpegPath:',p.resolveFfmpegPath('ffmpeg'));console.log('moveFileSync:',(require('fs').readFileSync('/app/src/recycle.js','utf8').match(/moveFileSync/g)||[]).length)"
+resolveFfmpegPath: /usr/bin/ffmpeg
+moveFileSync: 5
+
+$ docker compose exec app /usr/bin/ffmpeg -version | head -1
+ffmpeg version 5.1.9-0+deb12u1 Copyright (c) 2000-2026 the FFmpeg developers
+```
+
+三个关键判读：
+
+1. `FFMPEG_PATH` 打印 `ffmpeg` 而非空行——证明第三级兜底生效（旧代码此处是空串，
+   正是 502 的根因）。注意：compose 的 `env_file: .env` 里 `FFMPEG_PATH=` 为空，
+   会覆盖 Dockerfile 的 `ENV FFMPEG_PATH=/usr/bin/ffmpeg`，所以容器里拿到的是裸命令名；
+   **这正是本次代码要支持的形态**，不是没生效。
+2. `resolveFfmpegPath: /usr/bin/ffmpeg`——裸名按 PATH 解析通过对，旧代码此调用会抛
+   `E_FFMPEG_NOT_FOUND`。
+3. `moveFileSync: 5`——1 处定义 + 3 处调用 + 1 处注释，与本地源码计数完全一致，证明
+   回收站修复确实进了镜像。
+
+### 复用删除流程（顺带验证 EXDEV 分支）
+
+清理库里 60 条 `mock_*` 测试片段（约 4 GB）时，走的就是本次修复的链路：
+`DELETE /api/library/<id>`（移入回收站，跨挂载点触发 copy 回退）→
+`DELETE /api/recycle/clip/<id>`（彻底删除）。60 条全部成功、无一条报 EXDEV，
+结束后 `/api/library` 探针返回 `总条目 4 剩余 mock_* 0`。
+
+### 仍未验证
+
+- **恢复（restore）在容器内未实测**：本次只跑了「删除 + 彻底删除」，没跑「回收站恢复」。
+  代码与删除共用 `moveFileSync`，但这是推断，不是实测。
+- **`FFPROBE_PATH` 未单独探**：探针只覆盖 FFMPEG_PATH；质检路径本轮未在容器内跑。
+- **页面复验是口头确认**：用户反馈「图片应用」「删除」都不再报错，但未留存截图或
+  网络请求输出，按本仓库口径只算「口头确认」，不算「实测数据」。
+- 容器 ffmpeg 为 **5.1.9**（本地为 8.1）：`eq` / `colorbalance` 的滤镜参数在两版语义一致，
+  但本轮只在页面侧确认结果，没有做 PSNR/色差对比。
