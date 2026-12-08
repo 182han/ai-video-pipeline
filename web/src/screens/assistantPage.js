@@ -143,16 +143,20 @@ export function AssistantPage() {
   const [q, setQ] = useState('');
   const [renaming, setRenaming] = useState(null);   // { id, value }
   const renamingRef = useRef(null);
+  const qRef = useRef('');
 
   useEffect(() => {
     try { localStorage.setItem(SESSION_KEY, sessionId); } catch (e) { /* ignore */ }
   }, [sessionId]);
 
-  const loadSessions = () => {
+  // 搜索走服务端（覆盖全部消息正文，不只是首句）；250ms 防抖，避免每个按键都请求。
+  const loadSessions = (query = '') => {
     let alive = true;
     setHistLoading(true);
     setHistError('');
-    fetch('/api/assistant/sessions?limit=100', { credentials: 'same-origin' })
+    const url = '/api/assistant/sessions?limit=100'
+      + (query ? '&q=' + encodeURIComponent(query) : '');
+    fetch(url, { credentials: 'same-origin' })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {
         if (!alive) return;
@@ -166,8 +170,18 @@ export function AssistantPage() {
 
   useEffect(() => {
     if (!histOpen) return undefined;
-    return loadSessions();
+    qRef.current = q.trim();
+    return loadSessions(qRef.current);
   }, [histOpen]);
+
+  useEffect(() => {
+    if (!histOpen) return undefined;
+    const qt = q.trim();
+    if (qt === qRef.current) return undefined;
+    qRef.current = qt;
+    const timer = setTimeout(() => { loadSessions(qt); }, qt ? 250 : 0);
+    return () => clearTimeout(timer);
+  }, [q, histOpen]);
 
   // Ctrl+K：随时打开/关闭历史抽屉（输入框里不抢）
   useEffect(() => {
@@ -234,17 +248,15 @@ export function AssistantPage() {
     catch (e) { setHistError((e && e.message) || String(e)); }
   };
 
-  const ql = q.trim().toLowerCase();
-  const filtered = sessions.filter((s) => {
-    if (!ql) return true;
-    const hay = String(s.title || '') + ' ' + String(s.preview || '');
-    return hay.toLowerCase().includes(ql);
-  });
+  // 服务端已按 q 过滤（覆盖全部消息正文）；这里只按「最后一条消息时间」分组。
+  // 不能用文件 updatedAt：改名/置顶会写盘并把 updatedAt 推到当前时间，
+  // 于是「今天没聊过」的旧会话会假扮成「今天」（2026-12-08 用户报的现象）。
+  const qt = q.trim();
   const groups = [
-    { key: 'pinned', label: tr('assistant.history.pinned'), items: filtered.filter((s) => s.pinned) },
-    { key: 'today', label: tr('assistant.history.today'), items: filtered.filter((s) => !s.pinned && dayGroup(s.updatedAt) === 'today') },
-    { key: 'yesterday', label: tr('assistant.history.yesterday'), items: filtered.filter((s) => !s.pinned && dayGroup(s.updatedAt) === 'yesterday') },
-    { key: 'earlier', label: tr('assistant.history.earlier'), items: filtered.filter((s) => !s.pinned && dayGroup(s.updatedAt) === 'earlier') }
+    { key: 'pinned', label: tr('assistant.history.pinned'), items: sessions.filter((s) => s.pinned) },
+    { key: 'today', label: tr('assistant.history.today'), items: sessions.filter((s) => !s.pinned && dayGroup(s.lastActiveAt || s.updatedAt) === 'today') },
+    { key: 'yesterday', label: tr('assistant.history.yesterday'), items: sessions.filter((s) => !s.pinned && dayGroup(s.lastActiveAt || s.updatedAt) === 'yesterday') },
+    { key: 'earlier', label: tr('assistant.history.earlier'), items: sessions.filter((s) => !s.pinned && dayGroup(s.lastActiveAt || s.updatedAt) === 'earlier') }
   ].filter((g) => g.items.length > 0);
 
   return html`
@@ -333,7 +345,7 @@ export function AssistantPage() {
 
           ${histLoading && html`<div className="text-ink3" style=${S.hint}>${tr('assistant.history.loading')}</div>`}
           ${!histLoading && histError && html`<div className="text-danger" style=${S.hint}>${tr('assistant.history.error', { error: histError })}</div>`}
-          ${!histLoading && !histError && filtered.length === 0 && html`<div className="text-ink3" style=${S.hint}>${ql ? tr('assistant.history.noMatch') : tr('assistant.history.empty')}</div>`}
+          ${!histLoading && !histError && sessions.length === 0 && html`<div className="text-ink3" style=${S.hint}>${qt ? tr('assistant.history.noMatch') : tr('assistant.history.empty')}</div>`}
 
           <ul style=${S.list}>
             ${groups.map((g) => html`
@@ -366,7 +378,7 @@ export function AssistantPage() {
                         >
                           <div className="text-ink" style=${S.name}>${s.title || s.preview || s.id}</div>
                           <div className="text-ink3" style=${S.meta}>
-                            <span>${fmtTime(s.updatedAt)}</span>
+                            <span>${fmtTime(s.lastActiveAt || s.updatedAt)}</span>
                             <span>·</span>
                             <span>${tr('assistant.history.count', { n: s.messages })}</span>
                           </div>

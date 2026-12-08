@@ -206,6 +206,9 @@ function listMessages(id, limit = 50) {
 //   · 索引缓存：按文件 mtimeMs+size 复用上次解析结果，避免每次打开抽屉都全量 JSON.parse。
 //     save() 会改写文件 → mtime 变化 → 自动失效，无需手工清缓存。
 const INDEX_CACHE = new Map();
+// 搜索索引只保留每会话前 8000 字（约 200 条消息的正文），避免历史很长时缓存无限膨胀；
+// 超过部分不参与搜索，属明确取舍（不是静默丢：changelog 有记录）。
+const SEARCH_TEXT_MAX = 8000;
 
 function sessionMeta(file, id) {
   let st;
@@ -214,16 +217,27 @@ function sessionMeta(file, id) {
   if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.meta;
   const s = load(id);
   if (!s) return null;
-  const firstUser = (s.messages || []).find((m) => m && m.role === 'user' && String(m.text || '').trim());
+  const msgs = s.messages || [];
+  const firstUser = msgs.find((m) => m && m.role === 'user' && String(m.text || '').trim());
+  // 2026-12-08（第一性原理修正）：
+  //   「今天有没有对话」必须看**最后一条消息的时间**，不能看文件的 updatedAt——
+  //   save() 每次写盘（改名/置顶）都会把 updatedAt 推到当前时间，导致
+  //   「今天没聊过」的会话被错误归进「今天」。metadata 改动不应改变对话时间。
+  const lastMsg = msgs.length ? msgs[msgs.length - 1] : null;
+  const lastActiveAt = (lastMsg && lastMsg.at) || s.createdAt || s.updatedAt;
+  // 搜索覆盖**全部消息正文**（不只是第一句）；旧实现只匹配 title+首句，用户报「搜不到」。
+  const searchText = msgs.map((m) => String((m && m.text) || '')).join('\n').slice(0, SEARCH_TEXT_MAX).toLowerCase();
   const meta = {
     id: s.id,
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
-    messages: s.messages.length,
+    lastActiveAt,
+    messages: msgs.length,
     plans: s.plans.length,
     title: s.title || '',
     pinned: s.pinned === true,
-    preview: firstUser ? String(firstUser.text).replace(/\s+/g, ' ').trim().slice(0, 60) : ''
+    preview: firstUser ? String(firstUser.text).replace(/\s+/g, ' ').trim().slice(0, 60) : '',
+    searchText
   };
   INDEX_CACHE.set(file, { mtimeMs: st.mtimeMs, size: st.size, meta });
   return meta;
@@ -243,14 +257,14 @@ function listSessions(limit = 20, options = {}) {
       const meta = sessionMeta(path.join(SESSION_DIR, name), id);
       if (!meta) continue;
       if (q) {
-        const hay = (meta.title + ' ' + meta.preview).toLowerCase();
+        const hay = (meta.title + ' ' + meta.preview + ' ' + meta.searchText).toLowerCase();
         if (!hay.includes(q)) continue;
       }
       list.push(meta);
     }
     return list.sort((a, b) => {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      return new Date(b.updatedAt) - new Date(a.updatedAt);
+      return new Date(b.lastActiveAt) - new Date(a.lastActiveAt);
     }).slice(0, max);
   } catch (e) {
     return [];

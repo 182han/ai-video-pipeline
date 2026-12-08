@@ -246,6 +246,22 @@ async function main() {
     // 还原标题/置顶，避免影响后续步骤
     await postJson('/api/assistant/sessions/' + encodeURIComponent(sid), { title: '', pinned: false });
 
+    // 2026-12-08（第一性原理修正）：
+    //   ① 搜索必须覆盖**全部消息正文**，不是只有第一句；
+    //   ② 「今天有没有对话」看最后一条消息时间（lastActiveAt），改名/置顶不得改变它。
+    console.log('\n[2d] 搜索全文 + 对话时间不被元数据污染');
+    await postJson('/api/assistant/message', { sessionId: sid, text: '紫色考拉暗号' });
+    const ft = await getJson('/api/assistant/sessions?q=' + encodeURIComponent('紫色考拉'));
+    ok('搜索命中中后段消息（不只首句）', ft.json && ft.json.ok === true
+      && ft.json.sessions.some((s) => s.id === sid), `${(ft.json && ft.json.sessions || []).length} 条`);
+    const beforeList = await getJson('/api/assistant/sessions?limit=50');
+    const before = beforeList.json.sessions.find((s) => s.id === sid).lastActiveAt;
+    await postJson('/api/assistant/sessions/' + encodeURIComponent(sid), { pinned: true });
+    const afterList = await getJson('/api/assistant/sessions?limit=50');
+    const after = afterList.json.sessions.find((s) => s.id === sid).lastActiveAt;
+    ok('置顶不改对话时间（lastActiveAt 不变）', !!before && before === after, `${before} → ${after}`);
+    await postJson('/api/assistant/sessions/' + encodeURIComponent(sid), { pinned: false });
+
     // ---------- [3] 付费闸门（不发请求） ----------
     console.log('\n[3] 付费闸门');
     const realPlanMsg = await postJson('/api/assistant/message', { sessionId: sid, text: '1段极光，每段10秒' });
