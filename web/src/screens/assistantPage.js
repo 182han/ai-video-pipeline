@@ -96,7 +96,9 @@ const S = {
   newBtn: { padding: '4px 9px', borderRadius: 6, fontSize: 11, cursor: 'pointer' },
   close: { width: 24, height: 24, borderRadius: 12, fontSize: 14, lineHeight: 1, padding: 0, cursor: 'pointer' },
   searchWrap: { padding: '8px 10px 4px' },
-  search: { width: '100%', boxSizing: 'border-box', padding: '6px 8px', borderRadius: 6, fontSize: 12, outline: 'none' },
+  search: { flex: 1, minWidth: 0, boxSizing: 'border-box', padding: '6px 8px', borderRadius: 6, fontSize: 12, outline: 'none' },
+  searchBtn: { width: 30, flex: '0 0 auto', borderRadius: 6, fontSize: 13, lineHeight: 1, padding: 0, cursor: 'pointer' },
+  resultCount: { padding: '2px 12px 6px', fontSize: 10 },
   list: { flex: 1, overflowY: 'auto', padding: '4px 8px 12px', margin: 0, listStyle: 'none' },
   groupLabel: { padding: '10px 8px 4px', fontSize: 10, letterSpacing: '.08em', textTransform: 'uppercase' },
   item: { position: 'relative' },
@@ -300,7 +302,7 @@ export function AssistantPage() {
       <button
         type="button"
         className="xz-hist-btn flex items-center justify-center bg-white/[.06] border border-white/[.10] text-ink"
-        style=${S.btn}
+        style=${histOpen ? { ...S.btn, display: 'none' } : S.btn}
         onClick=${() => setHistOpen((v) => !v)}
         title=${tr('assistant.history.open')}
         aria-label=${tr('assistant.history.open')}
@@ -332,19 +334,36 @@ export function AssistantPage() {
           </div>
 
           <div style=${S.searchWrap}>
-            <input
-              type="search"
-              className="xz-hist-search bg-white/[.04] border border-white/[.10] text-ink placeholder:text-ink3"
-              style=${S.search}
-              value=${q}
-              placeholder=${tr('assistant.history.searchPlaceholder')}
-              onInput=${(e) => setQ(e.target.value)}
-              aria-label=${tr('assistant.history.searchPlaceholder')}
-            />
+            <div style=${{ display: 'flex', gap: 6 }}>
+              <input
+                type="search"
+                className="xz-hist-search bg-white/[.04] border border-white/[.10] text-ink placeholder:text-ink3"
+                style=${S.search}
+                value=${q}
+                placeholder=${tr('assistant.history.searchPlaceholder')}
+                onChange=${(e) => setQ(e.target.value)}
+                onKeyDown=${(e) => {
+                  if (e.key === 'Enter') {
+                    qRef.current = q.trim();
+                    loadSessions(qRef.current);
+                  }
+                }}
+                aria-label=${tr('assistant.history.searchPlaceholder')}
+              />
+              <button
+                type="button"
+                className="bg-white/[.06] border border-white/[.10] text-ink2"
+                style=${S.searchBtn}
+                onClick=${() => { qRef.current = q.trim(); loadSessions(qRef.current); }}
+                title=${tr('assistant.history.search')}
+                aria-label=${tr('assistant.history.search')}
+              >⌕</button>
+            </div>
           </div>
 
           ${histLoading && html`<div className="text-ink3" style=${S.hint}>${tr('assistant.history.loading')}</div>`}
           ${!histLoading && histError && html`<div className="text-danger" style=${S.hint}>${tr('assistant.history.error', { error: histError })}</div>`}
+          ${!histLoading && !histError && qt && html`<div className="text-ink3" style=${S.resultCount}>${tr('assistant.history.results', { n: sessions.length })}</div>`}
           ${!histLoading && !histError && sessions.length === 0 && html`<div className="text-ink3" style=${S.hint}>${qt ? tr('assistant.history.noMatch') : tr('assistant.history.empty')}</div>`}
 
           <ul style=${S.list}>
@@ -360,7 +379,7 @@ export function AssistantPage() {
                           style=${S.renameInput}
                           autoFocus
                           value=${renaming.value}
-                          onInput=${(e) => setRenaming({ id: s.id, value: e.target.value })}
+                          onChange=${(e) => setRenaming({ id: s.id, value: e.target.value })}
                           onKeyDown=${(e) => {
                             if (e.key === 'Enter') commitRename();
                             if (e.key === 'Escape') setRenaming(null);
