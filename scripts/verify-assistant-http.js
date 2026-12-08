@@ -196,6 +196,21 @@ async function main() {
       && mem.json.messages.length >= 4 && mem.json.lastPlan && mem.json.lastPlan.planId === plan.planId,
       mem.json && `${mem.json.messages && mem.json.messages.length} 条`);
 
+    // ---------- [2b] 历史会话列表（2026-12-08 新增：页面右上角 ⋯ 抽屉的数据源） ----------
+    console.log('\n[2b] GET /api/assistant/sessions');
+    const sess = await getJson('/api/assistant/sessions?limit=10');
+    ok('sessions 200 且 ok=true、返回数组', sess.status === 200 && sess.json && sess.json.ok === true
+      && Array.isArray(sess.json.sessions));
+    const sessList = (sess.json && sess.json.sessions) || [];
+    ok('当前会话在列表里，且带首句预览与条数',
+      sessList.some((s) => s.id === sid && typeof s.preview === 'string' && s.preview.length > 0
+        && Number(s.messages) >= 1),
+      JSON.stringify(sessList.slice(0, 2)));
+    ok('只列真实会话（s_ 前缀，过滤 probe_/verify_ 等测试残留）',
+      sessList.every((s) => /^s_/.test(s.id)), sessList.map((s) => s.id).join(','));
+    ok('按更新时间倒序', sessList.every((s, i) => i === 0
+      || new Date(sessList[i - 1].updatedAt).getTime() >= new Date(s.updatedAt).getTime()));
+
     // ---------- [3] 付费闸门（不发请求） ----------
     console.log('\n[3] 付费闸门');
     const realPlanMsg = await postJson('/api/assistant/message', { sessionId: sid, text: '1段极光，每段10秒' });

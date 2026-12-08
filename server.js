@@ -2938,6 +2938,23 @@ app.get('/api/assistant/memory', (req, res) => {
 });
 
 // ==========================================
+// 2026-12-08：小智「历史对话」列表（只读）
+// ------------------------------------------------------------
+// 给首页右上角 ⋯ 抽屉用：列出最近的**真实**会话（s_ 前缀），按更新时间倒序。
+// 过滤 probe_/verify_/ab- 等测试残留——本机 data/assistant/sessions 里 300+ 个文件，
+// 绝大多数是脚本跑出来的，不能刷进用户界面。
+// 只读：不建会话、不写文件、不调模型。
+app.get('/api/assistant/sessions', (req, res) => {
+  try {
+    const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 30));
+    const sessions = assistantMemory.listSessions(limit, { idPattern: /^s_/ });
+    res.json({ ok: true, sessions });
+  } catch (e) {
+    res.json({ ok: false, code: 'ASSISTANT_ERROR', error: e.message });
+  }
+});
+
+// ==========================================
 // 2026-11-17 小智 2.0 V2：只读环境上下文 / 跨会话偏好 / 审计 / 修复 / 设置确认
 // ------------------------------------------------------------
 // 共同契约（与 supervisor / verify-assistant 一致）：

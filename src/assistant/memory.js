@@ -193,16 +193,31 @@ function listMessages(id, limit = 50) {
 }
 
 // 会话扫描（给「跨会话」预留；本阶段只用于调试/清理，不做偏好）。
-function listSessions(limit = 20) {
+// 2026-12-08：小智右上角「历史对话」抽屉开始用它列真实会话。
+//   · options.idPattern：只保留 id 匹配该正则的会话（过滤 probe_/verify_/ab- 等测试残留）；
+//   · 新增 preview：第一条用户消息的前 60 字，给列表当标题用（不读第二条、不做摘要）。
+function listSessions(limit = 20, options = {}) {
   try {
     if (!fs.existsSync(SESSION_DIR)) return [];
+    const max = Math.max(1, Math.min(MAX_SESSIONS_SCAN, Number(limit) || 20));
+    const idRe = options && options.idPattern instanceof RegExp ? options.idPattern : null;
     const names = fs.readdirSync(SESSION_DIR).filter((n) => /\.json$/i.test(n)).slice(0, MAX_SESSIONS_SCAN);
     const list = [];
     for (const name of names) {
       const s = load(name.replace(/\.json$/i, ''));
-      if (s) list.push({ id: s.id, updatedAt: s.updatedAt, messages: s.messages.length, plans: s.plans.length });
+      if (!s) continue;
+      if (idRe && !idRe.test(s.id)) continue;
+      const firstUser = (s.messages || []).find((m) => m && m.role === 'user' && String(m.text || '').trim());
+      list.push({
+        id: s.id,
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
+        messages: s.messages.length,
+        plans: s.plans.length,
+        preview: firstUser ? String(firstUser.text).replace(/\s+/g, ' ').trim().slice(0, 60) : ''
+      });
     }
-    return list.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).slice(0, limit);
+    return list.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).slice(0, max);
   } catch (e) {
     return [];
   }

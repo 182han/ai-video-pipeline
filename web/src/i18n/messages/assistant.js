@@ -6,6 +6,16 @@
 export default {
   zh: {
     assistant: {
+      history: {
+        open: '历史对话',
+        title: '历史对话',
+        newChat: '新对话',
+        empty: '还没有历史对话',
+        loading: '正在读取历史…',
+        error: '历史读取失败：{error}',
+        count: '{n} 条',
+        close: '关闭历史对话'
+      },
       chips: {
         quick: '30 秒（快速试）',
         long: '10 分钟的长视频',
@@ -171,6 +181,16 @@ export default {
   },
   en: {
     assistant: {
+      history: {
+        open: 'Chat history',
+        title: 'Chat history',
+        newChat: 'New chat',
+        empty: 'No past chats yet',
+        loading: 'Loading history…',
+        error: 'Failed to load history: {error}',
+        count: '{n} messages',
+        close: 'Close chat history'
+      },
       chips: {
         quick: '30 seconds (quick test)',
         long: '10-minute long video',

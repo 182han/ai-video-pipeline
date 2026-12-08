@@ -4993,3 +4993,48 @@ Slow 3G（≈0.4 Mbps）下实测：出现「正在缓冲」→ 20s 自动切原
   `ftyp > moov > free > mdat` 覆盖。
 - 3G 的「播放不流畅」不列为缺陷，如需支持低码率网络，应另立「多码率/低清转码」需求，
   不是本次修复范围。
+
+---
+
+## 2026-12-08 · 小智「历史对话」入口：右上角 ⋯ + 右侧抽屉
+
+### 1. 需求（用户明确）
+
+历史会话入口**不放进左侧导航**，改成小智页右上角收成一个 `⋯`，点开从右侧滑出抽屉；
+抽屉里列最近的真实会话，点一条切过去，含「新对话」。
+
+### 2. 根因（读码确认）
+
+- 会话 id 存在 `sessionStorage`（`web/src/components/assistant.js`），**关标签页即换新 id**，
+  旧会话文件仍在磁盘但界面再也不引用；
+- 打开页面只拉 30 条（`limit=30`），磁盘上限 200（`memory.js` `MAX_MESSAGES`）；
+- 喂给模型的是最近 8 条（`src/assistant/agentRuntime.js`）；
+- 后端没有「列出会话」接口（`memory.listSessions` 只给调试用）。
+
+### 3. 改动
+
+- `src/assistant/memory.js`：`listSessions(limit, { idPattern })`，新增 `preview`（首条用户消息前 60 字）
+  与 `createdAt`；签名向后兼容。
+- `server.js`：新增只读 `GET /api/assistant/sessions?limit=`，只列 `s_` 前缀的真实会话
+  （过滤 `probe_`/`verify_`/`ab-` 测试残留）。不建会话、不写文件、不调模型。
+- `web/src/screens/assistantPage.js`：会话 id 改存 **localStorage**（兼容旧 sessionStorage 迁移）；
+  右上角 `⋯` 固定按钮 + 右侧抽屉（内联样式，避开 Tailwind 预生成类缺失）；「新对话」；Esc/遮罩关闭。
+- `web/src/components/assistant.js`：`Assistant({ page, sessionId })` 接受外层会话 id；
+  记忆恢复 effect 补 `sessionId` 依赖并**整段替换**消息（切到空会话必须清空，旧版会残留上一条会话气泡）。
+- i18n：`assistant.history.*` 中英各 8 条。
+
+### 4. 验收
+
+- `node scripts/verify-assistant-http.js` → **37 通过 / 0 失败**（新增 4 条：sessions 200/数组、
+  当前会话在列且有 preview、只含 s_、按 updatedAt 倒序）。
+- `node scripts/verify-assistant-frontend.js` → **101 通过 / 0 失败**。
+  其中一条旧断言写死 `<${Assistant} page=${true} />` 自闭合字符串，本次实现改为带 `sessionId` 传参，
+  属**实现写法变化**而非行为回退；已改为「page 模式 + sessionId 两条都命中」，并在断言处注明原因。
+- 本机实测（登录后）：`GET /api/assistant/sessions?limit=50` → 200，返回 50 条，全部 `s_`，
+  `preview`/`messages` 正常（例：`s_a9fc...` → `看一下上一次的任务`，2 条）。
+
+### 5. 未验证 / 未做
+
+- **浏览器视觉与交互未验证**：本机无浏览器运行时（`dsh_browser_*` 不可用），
+  抽屉位置/遮罩/点击切换需用户在 3001 上实际点一遍。
+- 未改「界面显示 30 条」与「模型上下文 8 条」——属第二步（用户要求先做入口）。

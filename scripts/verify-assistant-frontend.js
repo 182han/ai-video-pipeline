@@ -184,8 +184,13 @@ function literalKeys(src) {
     Object.keys(F).every((k) => fs.existsSync(F[k])),
     missingFiles.join(','));
   const pageCode = code(F.page);
-  ok('小智首页仍以 page 模式挂载 Assistant（/ 的对话页）',
-    pageCode.includes('<${Assistant} page=${true} />'));
+  // 2026-12-08：历史对话抽屉要求首页持有 sessionId 并能在会话间切换，
+  // 挂载点由 `<${Assistant} page=${true} />` 改为带 `sessionId=${sessionId}`。
+  // 旧断言写死了自闭合字符串，改的是**实现写法**不是行为；断言目的不变
+  // （仍要求 page 模式、仍挂在首页），故改为两条都必须命中。
+  ok('小智首页仍以 page 模式挂载 Assistant，且传入可控 sessionId（/ 的对话页）',
+    pageCode.includes('<${Assistant} page=${true}')
+    && pageCode.includes('sessionId=${sessionId}'));
   const broadcastCode = code(F.broadcast);
   const contextCode = code(F.context);
   const prefsCode = code(F.prefs);

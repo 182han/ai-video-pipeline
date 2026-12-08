@@ -104,7 +104,7 @@ function Msg({ role, text }) {
   `;
 }
 
-export function Assistant({ page = false } = {}) {
+export function Assistant({ page = false, sessionId: sessionIdProp = '' } = {}) {
   const [open, setOpen] = useState(false);
   const [hover, setHover] = useState(false);
   const [thinking, setThinking] = useState(false);
@@ -167,7 +167,9 @@ export function Assistant({ page = false } = {}) {
   // 后端是旧进程时（没有 /api/assistant/info），退回原来的「提示词助手」对话，
   // 并在面板里提示「服务端还没重启」，不让新 UI 假装能用。
   const [backend, setBackend] = useState({ checked: false, ok: false, info: null });
-  const [sessionId] = useState(() => {
+  // 2026-12-08：会话 id 允许由外层传进来（screens/assistantPage.js 的「历史对话」抽屉
+  // 需要在多条会话间切换）。传了就用外层的；没传保持旧行为（sessionStorage 里那条）。
+  const [ownSessionId] = useState(() => {
     try {
       let s = sessionStorage.getItem('vs_xiaozhi_session');
       if (!s) {
@@ -182,6 +184,7 @@ export function Assistant({ page = false } = {}) {
       return 's_' + Date.now().toString(36);
     }
   });
+  const sessionId = sessionIdProp || ownSessionId;
   const [plan, setPlan] = useState(null);
   // ===== 卡片两时点（2026-11-17 小智 2.0 V1 §9.1-5 / Q14=A）=====
   // 共同契约 §0.1：卡片是**确认凭证**，不是聊天伴侣；只在两个时点显示：
@@ -310,28 +313,33 @@ export function Assistant({ page = false } = {}) {
   }, [page, backend.ok]);
 
   // 打开面板 / 进入首页时恢复本会话记忆（消息 + 上次计划 + 状态机快照）
+  // 2026-12-08：依赖补上 sessionId——旧版没有它，从「历史对话」切到别的会话时
+  // 会继续显示上一条会话的气泡（切过去看不出变化）。
   useEffect(() => {
-    if (!visible || !backend.ok) return;
+    if (!visible || !backend.ok) return undefined;
+    let alive = true;
     fetch('/api/assistant/memory?sessionId=' + encodeURIComponent(sessionId) + '&limit=30', { credentials: 'same-origin' })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {
-        if (!j || j.ok !== true) return;
-        if (Array.isArray(j.messages) && j.messages.length) {
-          setMsgs(j.messages.map((m) => ({ role: m.role, content: m.text })));
-        }
+        if (!alive || !j || j.ok !== true) return;
+        // 整段替换：切到空会话时要清空，不能把上一条会话的消息留在屏幕上。
+        setMsgs(Array.isArray(j.messages) ? j.messages.map((m) => ({ role: m.role, content: m.text })) : []);
         // 恢复上次计划只更新数据、不弹卡（卡片只属于「成型」与「最终确认」两个时点）；
         // 刷新后想再看到卡片就说「确认生成吗」。
-        if (j.lastPlan) { setPlan(j.lastPlan); setPlanCardVisible(false); }
+        setPlan(j.lastPlan || null);
+        setPlanCardVisible(false);
+        setXstate(null);
         if (j.state) {
           fetch('/api/assistant/state?sessionId=' + encodeURIComponent(sessionId)
             + '&planId=' + encodeURIComponent(j.state.planId), { credentials: 'same-origin' })
             .then((r) => (r.ok ? r.json() : null))
-            .then((s) => { if (s && s.ok) setXstate(s); })
+            .then((s) => { if (alive && s && s.ok) setXstate(s); })
             .catch(() => {});
         }
       })
       .catch(() => {});
-  }, [visible, backend.ok]);
+    return () => { alive = false; };
+  }, [visible, backend.ok, sessionId]);
 
   // 页面模式：新消息 / 思考中 / 计划卡出现时自动滚到底部（像微信）；
   // 但用户主动上翻后不再抢滚动（2026-11-19 反馈）。
