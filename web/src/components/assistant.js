@@ -75,7 +75,7 @@ function Orb({ state }) {
         aria-hidden="true"
         style=${{
           position: 'absolute', inset: '0', borderRadius: '50%',
-          background: 'radial-gradient(circle at 34% 28%, #f2ffe9 0%, #c8f8a8 16%, #6fdc7f 38%, #1c9a5a 62%, #075a3a 82%, #03170f 100%)',
+          background: 'radial-gradient(circle at 34% 28%, #f2ffe9 0%, #c8f8a8 16%, #6fdc7f 38%, #1c9a5a 62%, #075a3a 82%, #03170f 100%)', // theme-exempt: 悬浮球品牌渐变（不随主题）
           boxShadow: 'inset -10px -14px 26px rgba(0,0,0,.55), inset 7px 9px 20px rgba(255,255,255,.38), 0 10px 24px rgba(0,0,0,.35)'
         }}
       ></div>

@@ -21,6 +21,12 @@ const fs = require('fs');
 //   real   —— 需要起服务或跑 ffmpeg/mock 流水线，数十秒
 const SUITES = [
   {
+    name: 'theme-colors',
+    script: 'verify-theme-colors.js',
+    group: 'fast',
+    desc: '主题颜色守卫：前端内联 style 不得写死主题色字面量（必须走 var(--ink)/主题类，或标 theme-exempt）'
+  },
+  {
     name: 'auth',
     script: 'verify-auth.js',
     group: 'real',
