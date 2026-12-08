@@ -226,7 +226,9 @@ function sessionMeta(file, id) {
   const lastMsg = msgs.length ? msgs[msgs.length - 1] : null;
   const lastActiveAt = (lastMsg && lastMsg.at) || s.createdAt || s.updatedAt;
   // 搜索覆盖**全部消息正文**（不只是第一句）；旧实现只匹配 title+首句，用户报「搜不到」。
-  const searchText = msgs.map((m) => String((m && m.text) || '')).join('\n').slice(0, SEARCH_TEXT_MAX).toLowerCase();
+  // 2026-12-08（第二次修正）：保留**原始大小写**（不预先 toLowerCase），
+  // 因为结果要回显命中片段；比较时再小写化，避免英文片段被降成小写。
+  const searchText = msgs.map((m) => String((m && m.text) || '')).join('\n').slice(0, SEARCH_TEXT_MAX);
   const meta = {
     id: s.id,
     createdAt: s.createdAt,
@@ -243,6 +245,28 @@ function sessionMeta(file, id) {
   return meta;
 }
 
+// 命中解释：结果必须能回答「为什么这条会出现在搜索结果里」。
+// 旧实现只展示 preview（第一句），命中在正文中间时看起来毫不相关（用户 2026-12-08 反馈）。
+const SNIPPET_PAD_BEFORE = 30;
+const SNIPPET_PAD_AFTER = 40;
+
+function matchOf(meta, q) {
+  const t = String(meta.title || '');
+  if (t.toLowerCase().includes(q)) return { matchedIn: 'title', snippet: t };
+  const p = String(meta.preview || '');
+  if (p.toLowerCase().includes(q)) return { matchedIn: 'preview', snippet: p };
+  const hay = String(meta.searchText || '');
+  const idx = hay.toLowerCase().indexOf(q);
+  if (idx < 0) return null;
+  const start = Math.max(0, idx - SNIPPET_PAD_BEFORE);
+  const end = Math.min(hay.length, idx + q.length + SNIPPET_PAD_AFTER);
+  const body = hay.slice(start, end).replace(/\s+/g, ' ').trim();
+  return {
+    matchedIn: 'content',
+    snippet: (start > 0 ? '…' : '') + body + (end < hay.length ? '…' : '')
+  };
+}
+
 function listSessions(limit = 20, options = {}) {
   try {
     if (!fs.existsSync(SESSION_DIR)) return [];
@@ -256,14 +280,22 @@ function listSessions(limit = 20, options = {}) {
       if (idRe && !idRe.test(id)) continue;
       const meta = sessionMeta(path.join(SESSION_DIR, name), id);
       if (!meta) continue;
+      let match = null;
       if (q) {
         const hay = (meta.title + ' ' + meta.preview + ' ' + meta.searchText).toLowerCase();
         if (!hay.includes(q)) continue;
+        match = matchOf(meta, q);
       }
-      list.push(meta);
+      list.push(match ? { ...meta, ...match } : meta);
     }
+    const rank = (m) => (m.matchedIn === 'title' ? 3 : m.matchedIn === 'preview' ? 2 : m.matchedIn === 'content' ? 1 : 0);
     return list.sort((a, b) => {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      if (q) {
+        const ra = rank(a);
+        const rb = rank(b);
+        if (ra !== rb) return rb - ra;      // 标题/首句命中优先于正文命中
+      }
       return new Date(b.lastActiveAt) - new Date(a.lastActiveAt);
     }).slice(0, max);
   } catch (e) {

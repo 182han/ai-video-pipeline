@@ -104,6 +104,7 @@ const S = {
   item: { position: 'relative' },
   main: { width: '100%', textAlign: 'left', padding: '9px 62px 9px 10px', borderRadius: 8, margin: '2px 0', cursor: 'pointer', border: '1px solid transparent', boxSizing: 'border-box' },
   name: { fontSize: 12, lineHeight: 1.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+  snippet: { marginTop: 2, fontSize: 11, lineHeight: 1.45, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' },
   meta: { marginTop: 3, fontSize: 10, display: 'flex', gap: 6 },
   actions: { position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', display: 'flex', gap: 2 },
   actBtn: { width: 20, height: 20, borderRadius: 5, fontSize: 11, lineHeight: 1, padding: 0, cursor: 'pointer' },
@@ -111,8 +112,18 @@ const S = {
   hint: { padding: '18px 14px', fontSize: 12 }
 };
 
-function RailItem({ item, collapsed, foot = false }) {
-  return html`
+// 把命中片段里的搜索词高亮（大小写不敏感）；返回 htm 节点数组。
+function highlightParts(text, q) {
+  const s = String(text || '');
+  const query = String(q || '').trim();
+  if (!query) return s;
+  const re = new RegExp('(' + query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig');
+  return s.split(re).map((p, i) => (i % 2 === 1
+    ? html`<span className="text-accent">${p}</span>`
+    : p));
+}
+
+function RailItem({ item, collapsed, foot = false }) {  return html`
     <button
       type="button"
       className="xz-nav-item"
@@ -396,10 +407,15 @@ export function AssistantPage() {
                           title=${s.title || s.preview || s.id}
                         >
                           <div className="text-ink" style=${S.name}>${s.title || s.preview || s.id}</div>
+                          ${qt && s.snippet ? html`
+                            <div className="text-ink2" style=${S.snippet}>${highlightParts(s.snippet, qt)}</div>` : null}
                           <div className="text-ink3" style=${S.meta}>
                             <span>${fmtTime(s.lastActiveAt || s.updatedAt)}</span>
                             <span>·</span>
                             <span>${tr('assistant.history.count', { n: s.messages })}</span>
+                            ${qt && s.matchedIn === 'content' ? html`
+                              <span>·</span>
+                              <span className="text-ink3">${tr('assistant.history.inContent')}</span>` : null}
                           </div>
                         </button>
                         <div className="xz-sess-actions" style=${S.actions}>

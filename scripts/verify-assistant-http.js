@@ -232,8 +232,9 @@ async function main() {
     ok('置顶会话排在列表首位', pinnedList.json && pinnedList.json.ok === true
       && pinnedList.json.sessions[0] && pinnedList.json.sessions[0].id === sid);
     const search = await getJson('/api/assistant/sessions?q=' + encodeURIComponent('改名'));
-    ok('搜索按标题命中', search.json && search.json.ok === true
-      && search.json.sessions.some((s) => s.id === sid), `${(search.json && search.json.sessions || []).length} 条`);
+    ok('搜索按标题命中，且回显 matchedIn=title', search.json && search.json.ok === true
+      && (search.json.sessions.find((s) => s.id === sid) || {}).matchedIn === 'title',
+      `${(search.json && search.json.sessions || []).length} 条`);
     const tmpSid = 's_deltest' + Date.now();
     await postJson('/api/assistant/message', { sessionId: tmpSid, text: '你好' });
     const del = await sendJson('DELETE', '/api/assistant/sessions/' + encodeURIComponent(tmpSid));
@@ -254,6 +255,10 @@ async function main() {
     const ft = await getJson('/api/assistant/sessions?q=' + encodeURIComponent('紫色考拉'));
     ok('搜索命中中后段消息（不只首句）', ft.json && ft.json.ok === true
       && ft.json.sessions.some((s) => s.id === sid), `${(ft.json && ft.json.sessions || []).length} 条`);
+    const hit = (ft.json && ft.json.sessions || []).find((s) => s.id === sid) || {};
+    ok('结果回显命中片段（snippet 含搜索词，matchedIn=content）',
+      hit.matchedIn === 'content' && String(hit.snippet || '').includes('紫色考拉'),
+      `${hit.matchedIn} / ${hit.snippet}`);
     const beforeList = await getJson('/api/assistant/sessions?limit=50');
     const before = beforeList.json.sessions.find((s) => s.id === sid).lastActiveAt;
     await postJson('/api/assistant/sessions/' + encodeURIComponent(sid), { pinned: true });
