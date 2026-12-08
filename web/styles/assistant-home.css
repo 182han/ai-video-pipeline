@@ -859,3 +859,11 @@ html[data-theme="light"] .xz-mic-btn:hover:not(:disabled) {
 html[data-theme="light"] .xz-mic-note { color: var(--ink3); }
 html[data-theme="light"] .xz-mic-err { color: var(--danger); }
 /* 录音状态条保持深色：浮在浅色页面上需要醒目 */
+
+/* ===== 2026-12-08 小智「历史对话」抽屉 =====
+   颜色全部由 app.css 的主题类/变量提供（bg-s1 / text-ink / border-white/*），
+   这里只补 hover、键盘焦点与面板文字色，避免再出现「切日间就看不见」。 */
+.xz-hist-btn:hover { border-color: rgb(var(--accent-rgb) / .45); color: var(--accent); }
+.xz-hist-btn:focus-visible,
+.xz-hist-panel button:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / .6); outline-offset: 2px; }
+.xz-hist-panel { color: var(--ink); }

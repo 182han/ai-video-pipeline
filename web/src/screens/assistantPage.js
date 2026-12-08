@@ -13,6 +13,11 @@
 // 2026-12-08（用户要求）：历史对话入口不放进左侧导航，改成**页面右上角 ⋯**，
 // 点开从右侧滑出抽屉。抽屉里列最近的真实会话（s_*），点一条切过去；含「新对话」。
 // 会话 id 从 sessionStorage 改为 localStorage：关浏览器再开仍停在上一次那条对话。
+//
+// 2026-12-08 修：日间（light）下按钮/抽屉“消失”——上一版用了内联的深色值
+// （深绿底 + color:inherit），绕过了主题变量。现在颜色一律用 app.css 里
+// 已有的主题类（bg-s1 / text-ink / border-white/* / bg-accent/*），
+// 内联样式只留定位与尺寸；日间夜间共用一套结构。
 // ============================================================
 import { navigate } from '../router.js';
 import { t as tr } from '../i18n/index.js';
@@ -75,42 +80,21 @@ function fmtTime(iso) {
   }
 }
 
-// 内联样式：Tailwind 的 app.css 是离线预生成的（新类可能没编进去，见 AGENTS.md 坑 15），
-// 抽屉是浮层、类名也新，直接写内联样式最稳。
+// 内联样式只放“定位 / 尺寸 / 排布”；颜色全部交给 app.css 的主题类，
+// 这样日间（html[data-theme=light]）和夜间自动同步，不会再出现“切日光就看不见”。
 const S = {
-  btn: {
-    position: 'fixed', top: 16, right: 20, zIndex: 60,
-    width: 34, height: 34, borderRadius: 17,
-    display: 'flex', alignItems: 'center', justifyContent: 'center',
-    background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.14)',
-    color: 'inherit', cursor: 'pointer', fontSize: 16, lineHeight: 1, letterSpacing: 1, padding: 0
-  },
+  btn: { position: 'fixed', top: 16, right: 20, zIndex: 60, width: 34, height: 34, borderRadius: 17, padding: 0, fontSize: 16, lineHeight: 1, letterSpacing: 1, cursor: 'pointer' },
   mask: { position: 'fixed', inset: 0, zIndex: 55, background: 'rgba(0,0,0,.35)' },
-  panel: {
-    position: 'fixed', top: 0, right: 0, zIndex: 56, width: 300, maxWidth: '86vw', height: '100vh',
-    display: 'flex', flexDirection: 'column',
-    background: 'linear-gradient(180deg, rgba(8,20,16,.98), rgba(6,14,12,.98))',
-    borderLeft: '1px solid rgba(255,255,255,.10)', boxShadow: '-18px 0 48px rgba(0,0,0,.45)'
-  },
-  head: { display: 'flex', alignItems: 'center', gap: 6, padding: '14px 12px 10px', borderBottom: '1px solid rgba(255,255,255,.08)' },
+  panel: { position: 'fixed', top: 0, right: 0, zIndex: 56, width: 300, maxWidth: '86vw', height: '100vh', display: 'flex', flexDirection: 'column' },
+  head: { display: 'flex', alignItems: 'center', gap: 6, padding: '14px 12px 10px' },
   title: { flex: 1, fontSize: 13, fontWeight: 600 },
-  newBtn: {
-    padding: '4px 9px', borderRadius: 6, fontSize: 11, cursor: 'pointer',
-    background: 'rgba(212,183,124,.12)', border: '1px solid rgba(212,183,124,.35)', color: 'inherit'
-  },
-  close: {
-    width: 24, height: 24, borderRadius: 12, fontSize: 14, lineHeight: 1, cursor: 'pointer',
-    background: 'transparent', border: '1px solid rgba(255,255,255,.14)', color: 'inherit', padding: 0
-  },
+  newBtn: { padding: '4px 9px', borderRadius: 6, fontSize: 11, cursor: 'pointer' },
+  close: { width: 24, height: 24, borderRadius: 12, fontSize: 14, lineHeight: 1, padding: 0, cursor: 'pointer' },
   list: { flex: 1, overflowY: 'auto', padding: '6px 8px 12px', margin: 0, listStyle: 'none' },
-  item: {
-    width: '100%', textAlign: 'left', padding: '9px 10px', borderRadius: 8, margin: '2px 0',
-    background: 'transparent', border: '1px solid transparent', cursor: 'pointer', color: 'inherit'
-  },
-  itemActive: { background: 'rgba(212,183,124,.10)', borderColor: 'rgba(212,183,124,.35)' },
+  item: { width: '100%', textAlign: 'left', padding: '9px 10px', borderRadius: 8, margin: '2px 0', cursor: 'pointer', border: '1px solid transparent' },
   preview: { fontSize: 12, lineHeight: 1.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
-  meta: { marginTop: 3, fontSize: 10, opacity: 0.6, display: 'flex', gap: 6 },
-  hint: { padding: '18px 14px', fontSize: 12, opacity: 0.6 }
+  meta: { marginTop: 3, fontSize: 10, display: 'flex', gap: 6 },
+  hint: { padding: '18px 14px', fontSize: 12 }
 };
 
 function RailItem({ item, collapsed, foot = false }) {
@@ -225,6 +209,7 @@ export function AssistantPage() {
 
       <button
         type="button"
+        className="xz-hist-btn flex items-center justify-center bg-white/[.06] border border-white/[.10] text-ink"
         style=${S.btn}
         onClick=${() => setHistOpen((v) => !v)}
         title=${tr('assistant.history.open')}
@@ -234,16 +219,31 @@ export function AssistantPage() {
 
       ${histOpen && html`
         <div style=${S.mask} onClick=${() => setHistOpen(false)} aria-hidden="true"></div>
-        <aside style=${S.panel} aria-label=${tr('assistant.history.title')}>
-          <div style=${S.head}>
-            <span style=${S.title}>${tr('assistant.history.title')}</span>
-            <button type="button" style=${S.newBtn} onClick=${newChat}>＋ ${tr('assistant.history.newChat')}</button>
-            <button type="button" style=${S.close} onClick=${() => setHistOpen(false)} aria-label=${tr('assistant.history.close')}>×</button>
+        <aside
+          className="xz-hist-panel drawer-in bg-s1 border-l border-white/[.10] shadow-[-16px_0_48px_rgba(0,0,0,.12)] text-ink"
+          style=${S.panel}
+          aria-label=${tr('assistant.history.title')}
+        >
+          <div className="border-b border-white/[.08]" style=${S.head}>
+            <span className="text-ink" style=${S.title}>${tr('assistant.history.title')}</span>
+            <button
+              type="button"
+              className="bg-accent/[.10] border border-accent/40 text-ink"
+              style=${S.newBtn}
+              onClick=${newChat}
+            >＋ ${tr('assistant.history.newChat')}</button>
+            <button
+              type="button"
+              className="border border-white/[.10] text-ink2"
+              style=${S.close}
+              onClick=${() => setHistOpen(false)}
+              aria-label=${tr('assistant.history.close')}
+            >×</button>
           </div>
 
-          ${histLoading && html`<div style=${S.hint}>${tr('assistant.history.loading')}</div>`}
-          ${!histLoading && histError && html`<div style=${S.hint}>${tr('assistant.history.error', { error: histError })}</div>`}
-          ${!histLoading && !histError && sessions.length === 0 && html`<div style=${S.hint}>${tr('assistant.history.empty')}</div>`}
+          ${histLoading && html`<div className="text-ink3" style=${S.hint}>${tr('assistant.history.loading')}</div>`}
+          ${!histLoading && histError && html`<div className="text-danger" style=${S.hint}>${tr('assistant.history.error', { error: histError })}</div>`}
+          ${!histLoading && !histError && sessions.length === 0 && html`<div className="text-ink3" style=${S.hint}>${tr('assistant.history.empty')}</div>`}
 
           <ul style=${S.list}>
             ${sessions.map((s) => html`
@@ -251,11 +251,12 @@ export function AssistantPage() {
                 <button
                   type="button"
                   onClick=${() => openSession(s.id)}
-                  style=${{ ...S.item, ...(s.id === sessionId ? S.itemActive : {}) }}
+                  className=${'text-ink ' + (s.id === sessionId ? 'bg-accent/[.10] border-accent/40' : 'hover:bg-white/[.05]')}
+                  style=${S.item}
                   title=${s.preview || s.id}
                 >
-                  <div style=${S.preview}>${s.preview || s.id}</div>
-                  <div style=${S.meta}>
+                  <div className="text-ink" style=${S.preview}>${s.preview || s.id}</div>
+                  <div className="text-ink3" style=${S.meta}>
                     <span>${fmtTime(s.updatedAt)}</span>
                     <span>·</span>
                     <span>${tr('assistant.history.count', { n: s.messages })}</span>
