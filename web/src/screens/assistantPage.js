@@ -6,18 +6,14 @@
 //   · 主区顶部大球 → 介绍卡（一句开场白 + 建议 chips）→ 对话区
 //   · 底部微信式输入框固定在主区下方
 //   · 整页深绿/祖母绿渐变，与大球青绿色呼应；保留 P2/P3 香槟金 accent
-// 六步创作向导仍在 /create（导航「创作」进入，功能不变）。
 // 对话主体复用 components/assistant.js 的 page 模式（消息/计划卡/状态机/记忆/ASR 全复用）。
 // 只改 web/，不重启 3001（express.static 刷新即生效）。
 //
 // 2026-12-08（用户要求）：历史对话入口不放进左侧导航，改成**页面右上角 ⋯**，
-// 点开从右侧滑出抽屉。抽屉里列最近的真实会话（s_*），点一条切过去；含「新对话」。
-// 会话 id 从 sessionStorage 改为 localStorage：关浏览器再开仍停在上一次那条对话。
-//
-// 2026-12-08 修：日间（light）下按钮/抽屉“消失”——上一版用了内联的深色值
-// （深绿底 + color:inherit），绕过了主题变量。现在颜色一律用 app.css 里
-// 已有的主题类（bg-s1 / text-ink / border-white/* / bg-accent/*），
-// 内联样式只留定位与尺寸；日间夜间共用一套结构。
+// 点开从右侧滑出抽屉。会话 id 从 sessionStorage 改为 localStorage。
+// 2026-12-08 晚（用户批准的第二轮）：抽屉加 搜索 / 分组（置顶·今天·昨天·更早）/
+// 重命名 / 置顶 / 删除（软删到 trash）/ Ctrl+K 打开 / 手机全屏。
+// 颜色全部走 app.css 的主题类（红线 29），内联样式只放定位与尺寸。
 // ============================================================
 import { navigate } from '../router.js';
 import { t as tr } from '../i18n/index.js';
@@ -27,14 +23,11 @@ import { Assistant } from '../components/assistant.js';
 
 const { React } = window;
 const html = window.htm.bind(React.createElement);
-const { useEffect, useState } = React;
+const { useEffect, useRef, useState } = React;
 
 const RAIL_KEY = 'vs_rail_collapsed';
-// 2026-12-08：会话 id 改存 localStorage（旧版是 sessionStorage，关标签页即失忆）。
 const SESSION_KEY = 'vs_xiaozhi_session';
 
-// 4 项：创作（2026-11-16 起默认 /create-smart 智能向导）/ 剪辑 / 库 / 设置（底部）
-// 首页 = 小智，不占导航项；用户草图里的「库存」沿用现有文案「库」。旧六步向导仍在 /create 可回退。
 const NAV = [
   { route: '/create-smart', labelKey: 'nav.create', icon: '◆', titleKey: 'nav.createTitle' },
   { route: '/edit', labelKey: 'nav.edit', icon: '✂', titleKey: 'nav.editTitle' },
@@ -52,7 +45,6 @@ function makeSessionId() {
   }
 }
 
-// 读当前会话 id：优先 localStorage；兼容旧版 sessionStorage（升级后当前对话不丢）。
 function loadSessionId() {
   try {
     let s = localStorage.getItem(SESSION_KEY);
@@ -66,7 +58,6 @@ function loadSessionId() {
   }
 }
 
-// 列表里的时间：今天只显示 HH:mm，更早显示 M-D HH:mm。
 function fmtTime(iso) {
   try {
     const d = new Date(iso);
@@ -80,20 +71,41 @@ function fmtTime(iso) {
   }
 }
 
-// 内联样式只放“定位 / 尺寸 / 排布”；颜色全部交给 app.css 的主题类，
-// 这样日间（html[data-theme=light]）和夜间自动同步，不会再出现“切日光就看不见”。
+// 今天 / 昨天 / 更早（本地时区，按自然日边界算）
+function dayGroup(iso) {
+  try {
+    const t = new Date(iso).getTime();
+    if (!Number.isFinite(t)) return 'earlier';
+    const now = new Date();
+    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    if (t >= startToday) return 'today';
+    if (t >= startToday - 86400000) return 'yesterday';
+    return 'earlier';
+  } catch (e) {
+    return 'earlier';
+  }
+}
+
+// 内联样式只放定位 / 尺寸 / 排布；颜色全部交给主题类（红线 29）。
 const S = {
   btn: { position: 'fixed', top: 16, right: 20, zIndex: 60, width: 34, height: 34, borderRadius: 17, padding: 0, fontSize: 16, lineHeight: 1, letterSpacing: 1, cursor: 'pointer' },
   mask: { position: 'fixed', inset: 0, zIndex: 55, background: 'rgba(0,0,0,.35)' },
-  panel: { position: 'fixed', top: 0, right: 0, zIndex: 56, width: 300, maxWidth: '86vw', height: '100vh', display: 'flex', flexDirection: 'column' },
+  panel: { position: 'fixed', top: 0, right: 0, zIndex: 56, height: '100vh', display: 'flex', flexDirection: 'column' },
   head: { display: 'flex', alignItems: 'center', gap: 6, padding: '14px 12px 10px' },
   title: { flex: 1, fontSize: 13, fontWeight: 600 },
   newBtn: { padding: '4px 9px', borderRadius: 6, fontSize: 11, cursor: 'pointer' },
   close: { width: 24, height: 24, borderRadius: 12, fontSize: 14, lineHeight: 1, padding: 0, cursor: 'pointer' },
-  list: { flex: 1, overflowY: 'auto', padding: '6px 8px 12px', margin: 0, listStyle: 'none' },
-  item: { width: '100%', textAlign: 'left', padding: '9px 10px', borderRadius: 8, margin: '2px 0', cursor: 'pointer', border: '1px solid transparent' },
-  preview: { fontSize: 12, lineHeight: 1.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+  searchWrap: { padding: '8px 10px 4px' },
+  search: { width: '100%', boxSizing: 'border-box', padding: '6px 8px', borderRadius: 6, fontSize: 12, outline: 'none' },
+  list: { flex: 1, overflowY: 'auto', padding: '4px 8px 12px', margin: 0, listStyle: 'none' },
+  groupLabel: { padding: '10px 8px 4px', fontSize: 10, letterSpacing: '.08em', textTransform: 'uppercase' },
+  item: { position: 'relative' },
+  main: { width: '100%', textAlign: 'left', padding: '9px 62px 9px 10px', borderRadius: 8, margin: '2px 0', cursor: 'pointer', border: '1px solid transparent', boxSizing: 'border-box' },
+  name: { fontSize: 12, lineHeight: 1.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
   meta: { marginTop: 3, fontSize: 10, display: 'flex', gap: 6 },
+  actions: { position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', display: 'flex', gap: 2 },
+  actBtn: { width: 20, height: 20, borderRadius: 5, fontSize: 11, lineHeight: 1, padding: 0, cursor: 'pointer' },
+  renameInput: { width: '100%', boxSizing: 'border-box', padding: '4px 6px', borderRadius: 5, fontSize: 12 },
   hint: { padding: '18px 14px', fontSize: 12 }
 };
 
@@ -115,8 +127,6 @@ function RailItem({ item, collapsed, foot = false }) {
 
 export function AssistantPage() {
   const [collapsed, setCollapsed] = useState(() => {
-    // 默认收起（用户 2026-11-16 指定：首页要第三张截图那样，只留图标气泡）；
-    // 点三个点展开后记住选择（vs_rail_collapsed=0）。
     try { return localStorage.getItem(RAIL_KEY) !== '0'; } catch (e) { return true; }
   });
 
@@ -130,17 +140,19 @@ export function AssistantPage() {
   const [sessions, setSessions] = useState([]);
   const [histLoading, setHistLoading] = useState(false);
   const [histError, setHistError] = useState('');
+  const [q, setQ] = useState('');
+  const [renaming, setRenaming] = useState(null);   // { id, value }
+  const renamingRef = useRef(null);
 
   useEffect(() => {
     try { localStorage.setItem(SESSION_KEY, sessionId); } catch (e) { /* ignore */ }
   }, [sessionId]);
 
-  useEffect(() => {
-    if (!histOpen) return undefined;
+  const loadSessions = () => {
     let alive = true;
     setHistLoading(true);
     setHistError('');
-    fetch('/api/assistant/sessions?limit=50', { credentials: 'same-origin' })
+    fetch('/api/assistant/sessions?limit=100', { credentials: 'same-origin' })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {
         if (!alive) return;
@@ -150,11 +162,30 @@ export function AssistantPage() {
       .catch((e) => { if (alive) setHistError((e && e.message) || String(e)); })
       .finally(() => { if (alive) setHistLoading(false); });
     return () => { alive = false; };
-  }, [histOpen]);
+  };
 
   useEffect(() => {
     if (!histOpen) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') setHistOpen(false); };
+    return loadSessions();
+  }, [histOpen]);
+
+  // Ctrl+K：随时打开/关闭历史抽屉（输入框里不抢）
+  useEffect(() => {
+    const onKey = (e) => {
+      const tag = (e.target && e.target.tagName) || '';
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA';
+      if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'k') {
+        e.preventDefault();
+        setHistOpen((v) => !v);
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (renamingRef.current) { setRenaming(null); return; }
+        if (histOpen) setHistOpen(false);
+        return;
+      }
+      void typing;
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [histOpen]);
@@ -168,6 +199,53 @@ export function AssistantPage() {
     setSessionId(makeSessionId());
     setHistOpen(false);
   };
+
+  const mutateSession = async (id, method, body) => {
+    const r = await fetch('/api/assistant/sessions/' + encodeURIComponent(id), {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      credentials: 'same-origin',
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const j = await r.json().catch(() => null);
+    if (!(j && j.ok === true)) throw new Error((j && j.error) || ('HTTP ' + r.status));
+    return j;
+  };
+
+  const doPin = async (s) => {
+    try { await mutateSession(s.id, 'POST', { pinned: !s.pinned }); loadSessions(); }
+    catch (e) { setHistError((e && e.message) || String(e)); }
+  };
+
+  const doDelete = async (s) => {
+    const name = s.title || s.preview || s.id;
+    if (!window.confirm(tr('assistant.history.confirmDelete', { name }))) return;
+    try { await mutateSession(s.id, 'DELETE'); loadSessions(); }
+    catch (e) { setHistError((e && e.message) || String(e)); }
+  };
+
+  const commitRename = async () => {
+    const cur = renaming;
+    if (!cur) return;
+    setRenaming(null);
+    const value = String(cur.value || '').trim();
+    if (value === (sessions.find((x) => x.id === cur.id) || {}).title) return;
+    try { await mutateSession(cur.id, 'POST', { title: value }); loadSessions(); }
+    catch (e) { setHistError((e && e.message) || String(e)); }
+  };
+
+  const ql = q.trim().toLowerCase();
+  const filtered = sessions.filter((s) => {
+    if (!ql) return true;
+    const hay = String(s.title || '') + ' ' + String(s.preview || '');
+    return hay.toLowerCase().includes(ql);
+  });
+  const groups = [
+    { key: 'pinned', label: tr('assistant.history.pinned'), items: filtered.filter((s) => s.pinned) },
+    { key: 'today', label: tr('assistant.history.today'), items: filtered.filter((s) => !s.pinned && dayGroup(s.updatedAt) === 'today') },
+    { key: 'yesterday', label: tr('assistant.history.yesterday'), items: filtered.filter((s) => !s.pinned && dayGroup(s.updatedAt) === 'yesterday') },
+    { key: 'earlier', label: tr('assistant.history.earlier'), items: filtered.filter((s) => !s.pinned && dayGroup(s.updatedAt) === 'earlier') }
+  ].filter((g) => g.items.length > 0);
 
   return html`
     <div className=${'xz-root' + (collapsed ? ' is-rail-collapsed' : '')}>
@@ -241,27 +319,87 @@ export function AssistantPage() {
             >×</button>
           </div>
 
+          <div style=${S.searchWrap}>
+            <input
+              type="search"
+              className="xz-hist-search bg-white/[.04] border border-white/[.10] text-ink placeholder:text-ink3"
+              style=${S.search}
+              value=${q}
+              placeholder=${tr('assistant.history.searchPlaceholder')}
+              onInput=${(e) => setQ(e.target.value)}
+              aria-label=${tr('assistant.history.searchPlaceholder')}
+            />
+          </div>
+
           ${histLoading && html`<div className="text-ink3" style=${S.hint}>${tr('assistant.history.loading')}</div>`}
           ${!histLoading && histError && html`<div className="text-danger" style=${S.hint}>${tr('assistant.history.error', { error: histError })}</div>`}
-          ${!histLoading && !histError && sessions.length === 0 && html`<div className="text-ink3" style=${S.hint}>${tr('assistant.history.empty')}</div>`}
+          ${!histLoading && !histError && filtered.length === 0 && html`<div className="text-ink3" style=${S.hint}>${ql ? tr('assistant.history.noMatch') : tr('assistant.history.empty')}</div>`}
 
           <ul style=${S.list}>
-            ${sessions.map((s) => html`
-              <li key=${s.id}>
-                <button
-                  type="button"
-                  onClick=${() => openSession(s.id)}
-                  className=${'text-ink ' + (s.id === sessionId ? 'bg-accent/[.10] border-accent/40' : 'hover:bg-white/[.05]')}
-                  style=${S.item}
-                  title=${s.preview || s.id}
-                >
-                  <div className="text-ink" style=${S.preview}>${s.preview || s.id}</div>
-                  <div className="text-ink3" style=${S.meta}>
-                    <span>${fmtTime(s.updatedAt)}</span>
-                    <span>·</span>
-                    <span>${tr('assistant.history.count', { n: s.messages })}</span>
-                  </div>
-                </button>
+            ${groups.map((g) => html`
+              <li key=${'g-' + g.key}>
+                <div className="text-ink3" style=${S.groupLabel}>${g.label}</div>
+                <ul className="xz-sess-list" style=${{ listStyle: 'none', margin: 0, padding: 0 }}>
+                  ${g.items.map((s) => html`
+                    <li key=${s.id} className="xz-sess-item" style=${S.item}>
+                      ${renaming && renaming.id === s.id ? html`
+                        <input
+                          className="xz-hist-search bg-white/[.06] border border-accent/40 text-ink"
+                          style=${S.renameInput}
+                          autoFocus
+                          value=${renaming.value}
+                          onInput=${(e) => setRenaming({ id: s.id, value: e.target.value })}
+                          onKeyDown=${(e) => {
+                            if (e.key === 'Enter') commitRename();
+                            if (e.key === 'Escape') setRenaming(null);
+                          }}
+                          onBlur=${commitRename}
+                          aria-label=${tr('assistant.history.rename')}
+                        />
+                      ` : html`
+                        <button
+                          type="button"
+                          onClick=${() => openSession(s.id)}
+                          className=${'text-ink ' + (s.id === sessionId ? 'bg-accent/[.10] border-accent/40' : 'hover:bg-white/[.05]')}
+                          style=${S.main}
+                          title=${s.title || s.preview || s.id}
+                        >
+                          <div className="text-ink" style=${S.name}>${s.title || s.preview || s.id}</div>
+                          <div className="text-ink3" style=${S.meta}>
+                            <span>${fmtTime(s.updatedAt)}</span>
+                            <span>·</span>
+                            <span>${tr('assistant.history.count', { n: s.messages })}</span>
+                          </div>
+                        </button>
+                        <div className="xz-sess-actions" style=${S.actions}>
+                          <button
+                            type="button"
+                            className="border border-white/[.10] bg-white/[.06] text-ink2"
+                            style=${S.actBtn}
+                            title=${tr('assistant.history.rename')}
+                            aria-label=${tr('assistant.history.rename')}
+                            onClick=${() => setRenaming({ id: s.id, value: s.title || '' })}
+                          >✎</button>
+                          <button
+                            type="button"
+                            className="border border-white/[.10] bg-white/[.06] text-ink2"
+                            style=${S.actBtn}
+                            title=${s.pinned ? tr('assistant.history.unpin') : tr('assistant.history.pin')}
+                            aria-label=${s.pinned ? tr('assistant.history.unpin') : tr('assistant.history.pin')}
+                            onClick=${() => doPin(s)}
+                          >${s.pinned ? '★' : '☆'}</button>
+                          <button
+                            type="button"
+                            className="border border-danger/30 bg-danger/[.06] text-danger"
+                            style=${S.actBtn}
+                            title=${tr('assistant.history.delete')}
+                            aria-label=${tr('assistant.history.delete')}
+                            onClick=${() => doDelete(s)}
+                          >🗑</button>
+                        </div>
+                      `}
+                    </li>`)}
+                </ul>
               </li>`)}
           </ul>
         </aside>

@@ -318,7 +318,9 @@ export function Assistant({ page = false, sessionId: sessionIdProp = '' } = {}) 
   useEffect(() => {
     if (!visible || !backend.ok) return undefined;
     let alive = true;
-    fetch('/api/assistant/memory?sessionId=' + encodeURIComponent(sessionId) + '&limit=30', { credentials: 'same-origin' })
+    // 2026-12-08（第二轮）：显示条数 30 → 200（与 memory.MAX_MESSAGES 对齐）。
+    // 之前只拉 30 条，长对话回看时“历史内容太少”；服务端上限就是 200。
+    fetch('/api/assistant/memory?sessionId=' + encodeURIComponent(sessionId) + '&limit=200', { credentials: 'same-origin' })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {
         if (!alive || !j || j.ok !== true) return;

@@ -867,3 +867,18 @@ html[data-theme="light"] .xz-mic-err { color: var(--danger); }
 .xz-hist-btn:focus-visible,
 .xz-hist-panel button:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / .6); outline-offset: 2px; }
 .xz-hist-panel { color: var(--ink); }
+
+/* ===== 2026-12-08 历史对话抽屉（第二轮：搜索/分组/操作） ===== */
+.xz-hist-panel { width: 300px; max-width: 86vw; }
+@media (max-width: 640px) {
+  .xz-hist-panel { width: 100%; max-width: 100%; }
+}
+.xz-sess-item .xz-sess-actions { opacity: 0; transition: opacity .12s ease; }
+.xz-sess-item:hover .xz-sess-actions,
+.xz-sess-item:focus-within .xz-sess-actions { opacity: 1; }
+@media (hover: none) {
+  .xz-sess-item .xz-sess-actions { opacity: 1; }
+}
+.xz-sess-actions button:hover { border-color: rgb(var(--accent-rgb) / .45); color: var(--accent); }
+.xz-hist-search:focus { border-color: rgb(var(--accent-rgb) / .45); }
+html[data-theme="light"] .xz-hist-search { background: rgb(var(--ink-rgb) / .03); }

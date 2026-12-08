@@ -100,6 +100,16 @@ async function getJson(url) {
   const j = await r.json().catch(() => null);
   return { status: r.status, json: j };
 }
+// 2026-12-08：会话管理要测 DELETE，补一个通用发送器
+async function sendJson(method, url, body) {
+  const r = await fetch(BASE + url, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const j = await r.json().catch(() => null);
+  return { status: r.status, json: j };
+}
 
 async function main() {
   console.log('='.repeat(64));
@@ -210,6 +220,31 @@ async function main() {
       sessList.every((s) => /^s_/.test(s.id)), sessList.map((s) => s.id).join(','));
     ok('按更新时间倒序', sessList.every((s, i) => i === 0
       || new Date(sessList[i - 1].updatedAt).getTime() >= new Date(s.updatedAt).getTime()));
+
+    // ---------- [2c] 会话管理：改名 / 置顶 / 搜索 / 软删除（2026-12-08 新增） ----------
+    console.log('\n[2c] 会话管理（改名/置顶/搜索/删除）');
+    const ren = await postJson('/api/assistant/sessions/' + encodeURIComponent(sid), { title: '改名测试' });
+    ok('改名成功且回显中文标题', ren.json && ren.json.ok === true
+      && ren.json.session && ren.json.session.title === '改名测试', ren.json && ren.json.session && ren.json.session.title);
+    const pin = await postJson('/api/assistant/sessions/' + encodeURIComponent(sid), { pinned: true });
+    ok('置顶成功', pin.json && pin.json.ok === true && pin.json.session.pinned === true);
+    const pinnedList = await getJson('/api/assistant/sessions?limit=10');
+    ok('置顶会话排在列表首位', pinnedList.json && pinnedList.json.ok === true
+      && pinnedList.json.sessions[0] && pinnedList.json.sessions[0].id === sid);
+    const search = await getJson('/api/assistant/sessions?q=' + encodeURIComponent('改名'));
+    ok('搜索按标题命中', search.json && search.json.ok === true
+      && search.json.sessions.some((s) => s.id === sid), `${(search.json && search.json.sessions || []).length} 条`);
+    const tmpSid = 's_deltest' + Date.now();
+    await postJson('/api/assistant/message', { sessionId: tmpSid, text: '你好' });
+    const del = await sendJson('DELETE', '/api/assistant/sessions/' + encodeURIComponent(tmpSid));
+    ok('删除成功（软删：文件移入 trash）', del.json && del.json.ok === true
+      && !fs.existsSync(path.join(DIRS.assistant, 'sessions', tmpSid + '.json'))
+      && fs.existsSync(path.join(DIRS.assistant, 'trash', tmpSid + '.json')));
+    const afterDel = await getJson('/api/assistant/sessions?limit=50');
+    ok('删除后不再出现在列表', afterDel.json && afterDel.json.ok === true
+      && afterDel.json.sessions.every((s) => s.id !== tmpSid));
+    // 还原标题/置顶，避免影响后续步骤
+    await postJson('/api/assistant/sessions/' + encodeURIComponent(sid), { title: '', pinned: false });
 
     // ---------- [3] 付费闸门（不发请求） ----------
     console.log('\n[3] 付费闸门');

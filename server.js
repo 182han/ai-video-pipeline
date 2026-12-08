@@ -2947,8 +2947,48 @@ app.get('/api/assistant/memory', (req, res) => {
 app.get('/api/assistant/sessions', (req, res) => {
   try {
     const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 30));
-    const sessions = assistantMemory.listSessions(limit, { idPattern: /^s_/ });
+    const q = req.query.q ? String(req.query.q) : '';
+    const sessions = assistantMemory.listSessions(limit, { idPattern: /^s_/, query: q });
     res.json({ ok: true, sessions });
+  } catch (e) {
+    res.json({ ok: false, code: 'ASSISTANT_ERROR', error: e.message });
+  }
+});
+
+// 2026-12-08：抽屉的写操作（重命名 / 置顶 / 软删除）。
+// 只改会话文件本身（data/assistant/sessions），不建任务、不调模型、不产生费用；
+// 删除是「挪到 data/assistant/trash/」，可手工恢复。
+app.post('/api/assistant/sessions/:id', (req, res) => {
+  try {
+    const id = String(req.params.id || '');
+    const body = req.body || {};
+    if (body.title === undefined && body.pinned === undefined) {
+      return res.status(400).json({
+        ok: false, code: 'ASSISTANT_BAD_REQUEST',
+        error: '需要 title 或 pinned',
+        ...i18n.err(req.lang, 'api.assistant.badSession')
+      });
+    }
+    let saved = assistantMemory.getSession(id);
+    if (!saved) {
+      return res.json({ ok: false, code: 'ASSISTANT_NO_SESSION', error: '会话不存在' });
+    }
+    if (body.title !== undefined) saved = assistantMemory.setTitle(id, body.title) || saved;
+    if (body.pinned !== undefined) saved = assistantMemory.setPinned(id, body.pinned === true) || saved;
+    res.json({ ok: true, session: { id, title: saved.title || '', pinned: saved.pinned === true } });
+  } catch (e) {
+    res.json({ ok: false, code: 'ASSISTANT_ERROR', error: e.message });
+  }
+});
+
+app.delete('/api/assistant/sessions/:id', (req, res) => {
+  try {
+    const id = String(req.params.id || '');
+    const removed = assistantMemory.removeSession(id);
+    if (!removed) {
+      return res.json({ ok: false, code: 'ASSISTANT_NO_SESSION', error: '会话不存在' });
+    }
+    res.json({ ok: true, id });
   } catch (e) {
     res.json({ ok: false, code: 'ASSISTANT_ERROR', error: e.message });
   }

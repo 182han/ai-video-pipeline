@@ -5038,3 +5038,49 @@ Slow 3G（≈0.4 Mbps）下实测：出现「正在缓冲」→ 20s 自动切原
 - **浏览器视觉与交互未验证**：本机无浏览器运行时（`dsh_browser_*` 不可用），
   抽屉位置/遮罩/点击切换需用户在 3001 上实际点一遍。
 - 未改「界面显示 30 条」与「模型上下文 8 条」——属第二步（用户要求先做入口）。
+
+---
+
+## 2026-12-08（晚）· 小智历史对话第二轮：搜索 / 分组 / 改名 / 置顶 / 软删除 / 索引缓存
+
+### 1. 背景
+
+第一轮只做了「右上角 ⋯ 抽屉 + 列表 + 切换」。用户确认日夜显示正常后，按批准的顺序
+继续做：先「分组 + 搜索 + 缓存」，再「改名 / 置顶 / 删除」。
+
+### 2. 改动
+
+- `src/assistant/memory.js`
+  - 会话新增 `title`（≤40 字）/ `pinned`；旧文件 normalize 补默认值，向后兼容；
+  - `listSessions(limit, { idPattern, query })`：支持按「标题 + 首句」过滤；置顶优先、其余按 updatedAt 倒序；
+  - **索引缓存**：按文件 `mtimeMs + size` 复用上次解析结果（save 改写文件即自动失效），
+    打开抽屉不再每次全量 `JSON.parse`；
+  - `setTitle` / `setPinned` / `removeSession`（软删：挪到 `data/assistant/trash/`，可恢复）。
+- `server.js`
+  - `GET /api/assistant/sessions` 增加 `?q=`；
+  - 新增 `POST /api/assistant/sessions/:id`（title / pinned）与 `DELETE .../:id`（软删）。
+  只动会话文件，不建任务、不调模型、不产生费用。
+- `web/src/screens/assistantPage.js`
+  - 搜索框、四段分组（置顶 / 今天 / 昨天 / 更早）、行内「重命名（✎）/ 置顶（★）/ 删除（🗑）」；
+  - `Ctrl+K` 开关抽屉；手机宽度（≤640px）抽屉占满屏；
+  - 颜色全部走主题类（红线 29）。
+- `web/src/components/assistant.js`：回看条数 30 → **200**（与 `MAX_MESSAGES` 对齐）。
+- i18n：`assistant.history.*` 新增 11 条中英对等文案。
+- 顺手：`web/src/screens/inventory.js` 的失败提示由硬编码暖色改为 `rgb(var(--warn-rgb) / α)`，
+  同时满足主题守卫与 i18n 零中文。
+
+### 3. 验收（实测）
+
+- `node scripts/verify-assistant-http.js` → **43 通过 / 0 失败**
+  （新增 6 条：中文改名回显、置顶、置顶排首、按标题搜索命中、软删进 trash、删除后不在列表）。
+- `node scripts/verify-assistant-frontend.js` → **101 / 0**。
+- `node scripts/verify-i18n.js --strict` → **12 / 0**（硬编码中文 0）。
+- `node scripts/verify-theme-colors.js` → **1 / 0**（新增守卫，红线 29）。
+- `node scripts/check-server-version.js` → 运行态 = 磁盘代码（PID 42792）。
+- 本机实测：登录后 `GET sessions?q=改名` 命中 1 条；`DELETE` 后文件出现在 `data/assistant/trash/`。
+
+### 4. 未验证 / 未做
+
+- **浏览器视觉未验证**（本机无浏览器运行时）：搜索框、分组标题、行内操作按钮的悬停显示、
+  手机全屏抽屉需要用户实际点一遍。
+- 未做：会话「状态徽标」（是否有在跑任务）、切会话保留滚动位置（原 7 项里的第 4 项与第 6 项剩余部分）。

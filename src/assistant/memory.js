@@ -63,7 +63,11 @@ function emptySession(id, now) {
     messages: [],
     plans: [],
     states: {},
-    lastTaskId: null
+    lastTaskId: null,
+    // 2026-12-08：历史对话抽屉用（用户可改标题 / 置顶）；旧文件没有这两个字段，
+    // normalize 会补默认值，向后兼容。
+    title: '',
+    pinned: false
   };
 }
 
@@ -77,7 +81,9 @@ function normalize(session) {
     messages: Array.isArray(session.messages) ? session.messages.slice(-MAX_MESSAGES) : [],
     plans: Array.isArray(session.plans) ? session.plans.slice(-MAX_PLANS) : [],
     states: (session.states && typeof session.states === 'object') ? session.states : {},
-    lastTaskId: session.lastTaskId || null
+    lastTaskId: session.lastTaskId || null,
+    title: typeof session.title === 'string' ? session.title.slice(0, 40) : '',
+    pinned: session.pinned === true
   };
 }
 
@@ -195,32 +201,90 @@ function listMessages(id, limit = 50) {
 // 会话扫描（给「跨会话」预留；本阶段只用于调试/清理，不做偏好）。
 // 2026-12-08：小智右上角「历史对话」抽屉开始用它列真实会话。
 //   · options.idPattern：只保留 id 匹配该正则的会话（过滤 probe_/verify_/ab- 等测试残留）；
-//   · 新增 preview：第一条用户消息的前 60 字，给列表当标题用（不读第二条、不做摘要）。
+//   · options.query：按「自定义标题 + 首句预览」做小写包含过滤（抽屉搜索框用）；
+//   · 返回 title/pinned，pinned 排前面，其余按 updatedAt 倒序；
+//   · 索引缓存：按文件 mtimeMs+size 复用上次解析结果，避免每次打开抽屉都全量 JSON.parse。
+//     save() 会改写文件 → mtime 变化 → 自动失效，无需手工清缓存。
+const INDEX_CACHE = new Map();
+
+function sessionMeta(file, id) {
+  let st;
+  try { st = fs.statSync(file); } catch (e) { return null; }
+  const hit = INDEX_CACHE.get(file);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.meta;
+  const s = load(id);
+  if (!s) return null;
+  const firstUser = (s.messages || []).find((m) => m && m.role === 'user' && String(m.text || '').trim());
+  const meta = {
+    id: s.id,
+    createdAt: s.createdAt,
+    updatedAt: s.updatedAt,
+    messages: s.messages.length,
+    plans: s.plans.length,
+    title: s.title || '',
+    pinned: s.pinned === true,
+    preview: firstUser ? String(firstUser.text).replace(/\s+/g, ' ').trim().slice(0, 60) : ''
+  };
+  INDEX_CACHE.set(file, { mtimeMs: st.mtimeMs, size: st.size, meta });
+  return meta;
+}
+
 function listSessions(limit = 20, options = {}) {
   try {
     if (!fs.existsSync(SESSION_DIR)) return [];
     const max = Math.max(1, Math.min(MAX_SESSIONS_SCAN, Number(limit) || 20));
     const idRe = options && options.idPattern instanceof RegExp ? options.idPattern : null;
+    const q = String((options && options.query) || '').trim().toLowerCase();
     const names = fs.readdirSync(SESSION_DIR).filter((n) => /\.json$/i.test(n)).slice(0, MAX_SESSIONS_SCAN);
     const list = [];
     for (const name of names) {
-      const s = load(name.replace(/\.json$/i, ''));
-      if (!s) continue;
-      if (idRe && !idRe.test(s.id)) continue;
-      const firstUser = (s.messages || []).find((m) => m && m.role === 'user' && String(m.text || '').trim());
-      list.push({
-        id: s.id,
-        createdAt: s.createdAt,
-        updatedAt: s.updatedAt,
-        messages: s.messages.length,
-        plans: s.plans.length,
-        preview: firstUser ? String(firstUser.text).replace(/\s+/g, ' ').trim().slice(0, 60) : ''
-      });
+      const id = name.replace(/\.json$/i, '');
+      if (idRe && !idRe.test(id)) continue;
+      const meta = sessionMeta(path.join(SESSION_DIR, name), id);
+      if (!meta) continue;
+      if (q) {
+        const hay = (meta.title + ' ' + meta.preview).toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      list.push(meta);
     }
-    return list.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).slice(0, max);
+    return list.sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      return new Date(b.updatedAt) - new Date(a.updatedAt);
+    }).slice(0, max);
   } catch (e) {
     return [];
   }
+}
+
+// 2026-12-08：抽屉的三个写操作。全部走既有 save()（原子写 tmp+rename）。
+function setTitle(id, title) {
+  const s = load(id);
+  if (!s) return null;
+  s.title = String(title || '').trim().slice(0, 40);
+  return save(s);
+}
+
+function setPinned(id, pinned) {
+  const s = load(id);
+  if (!s) return null;
+  s.pinned = pinned === true;
+  return save(s);
+}
+
+// 软删除：把会话文件挪到 data/assistant/trash/（可恢复，不真删）。
+function removeSession(id) {
+  const file = sessionFile(id);
+  if (!fs.existsSync(file)) return false;
+  const trash = path.join(BASE_DIR, 'trash');
+  fs.mkdirSync(trash, { recursive: true });
+  let dest = path.join(trash, safeId(id) + '.json');
+  if (fs.existsSync(dest)) {
+    dest = path.join(trash, safeId(id) + '.' + Date.now() + '.json');
+  }
+  fs.renameSync(file, dest);
+  INDEX_CACHE.delete(file);
+  return true;
 }
 
 // ==========================================
@@ -717,6 +781,9 @@ module.exports = {
   getSession,
   listMessages,
   listSessions,
+  setTitle,
+  setPinned,
+  removeSession,
   classify,
   traceMatches,
   isBatchSceneEdit,

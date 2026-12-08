@@ -1017,7 +1017,7 @@ export function PhotosPanel({ onChanged }) {
                 })}
               </div>`}
             ${versions.some((v) => v.failureSummary) && html`
-              <div style=${{ marginTop: '10px', padding: '8px 10px', border: '1px solid rgba(217,139,106,.25)', borderRadius: '6px', background: 'rgba(217,139,106,.06)' }}> <!-- theme-exempt: 既有暖色失败提示，非主题色 -->
+              <div style=${{ marginTop: '10px', padding: '8px 10px', border: '1px solid rgb(var(--warn-rgb) / .25)', borderRadius: '6px', background: 'rgb(var(--warn-rgb) / .06)' }}>
                 <div style=${{ fontSize: '11px', color: 'var(--ink2)', marginBottom: '4px' }}>${tr('library.photos.failures')}</div>
                 ${versions.filter((v) => v.failureSummary).map((v) => html`
                   <div key=${'fail-' + v.id} style=${{ fontSize: '10.5px', color: 'var(--ink3)', lineHeight: 1.6 }}>V${v.version}：${v.failureSummary}</div>`)}

@@ -14,7 +14,18 @@ export default {
         loading: '正在读取历史…',
         error: '历史读取失败：{error}',
         count: '{n} 条',
-        close: '关闭历史对话'
+        close: '关闭历史对话',
+        searchPlaceholder: '搜索历史对话',
+        noMatch: '没有匹配的对话',
+        pinned: '置顶',
+        today: '今天',
+        yesterday: '昨天',
+        earlier: '更早',
+        rename: '重命名',
+        pin: '置顶',
+        unpin: '取消置顶',
+        delete: '删除',
+        confirmDelete: '删除「{name}」？会话会移到回收目录，可手工恢复。'
       },
       chips: {
         quick: '30 秒（快速试）',
@@ -189,7 +200,18 @@ export default {
         loading: 'Loading history…',
         error: 'Failed to load history: {error}',
         count: '{n} messages',
-        close: 'Close chat history'
+        close: 'Close chat history',
+        searchPlaceholder: 'Search chats',
+        noMatch: 'No matching chats',
+        pinned: 'Pinned',
+        today: 'Today',
+        yesterday: 'Yesterday',
+        earlier: 'Earlier',
+        rename: 'Rename',
+        pin: 'Pin',
+        unpin: 'Unpin',
+        delete: 'Delete',
+        confirmDelete: 'Delete "{name}"? It will be moved to the trash folder and can be restored manually.'
       },
       chips: {
         quick: '30 seconds (quick test)',
