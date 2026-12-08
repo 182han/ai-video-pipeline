@@ -5184,3 +5184,33 @@ s_c4d...  preview="上一条任务进行到哪了"
 
 - 浏览器视觉未验证（本机无浏览器运行时）：高亮样式、片段两行截断需用户实际看一眼。
 - **未做**「点开结果后自动跳到命中位置」（目前仍需在对话里向下翻找）；如需要，下一轮加。
+
+---
+
+## 2026-12-08（夜三）· 从搜索结果打开会话：自动滚到命中并高亮
+
+### 1. 背景
+
+上一轮已让结果行回显命中片段，但用户点开后仍要自己在对话里向下翻找那句话。
+本次补上闭环：**从搜索结果打开会话 → 自动滚到第一条命中 → 短暂高亮**。
+
+### 2. 改动
+
+- `web/src/screens/assistantPage.js`
+  - 新增 `focusQuery` / `focusNonce` 状态；`openSession(id, query)` 在从搜索结果打开时
+    把当前搜索词与一个递增序号传给对话区（普通打开/新对话传空，不触发定位）。
+- `web/src/components/assistant.js`
+  - 接收 `focusQuery` / `focusNonce`；新增 effect：按「消息正文小写包含」找到第一条命中，
+    先把 `stickToBottomRef` 置 false（否则会被「自动滚到底部」覆盖），
+    80ms 后对该消息调用 `scrollIntoView({ block: 'center', behavior: 'smooth' })`；
+  - 消息行加 `data-mix` 下标；命中行在 2.8 秒内叠加金色描边
+    （`box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / .55)`，走主题变量，符合红线 29）；
+  - 找不到命中时不做任何事、不报错；用户发新消息时 `stickToBottomRef` 恢复 true（既有逻辑）。
+- `scripts/verify-assistant-frontend.js`：新增 2 条静态断言（页面确实传 `focusQuery`；
+  组件确实有 `data-mix` + `scrollIntoView`）。
+
+### 3. 验收
+
+- `node scripts/verify-assistant-frontend.js` → **103 通过 / 0 失败**（新增 2 条）。
+- `verify-theme-colors` 1/0（新描边用主题变量，未被判违规）；`verify-i18n --strict` 12/0。
+- 未验证：真实滚动与高亮效果（本机无浏览器运行时），需用户在浏览器点一次「搜索 → 点结果」。

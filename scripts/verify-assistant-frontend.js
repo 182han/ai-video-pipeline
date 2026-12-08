@@ -196,6 +196,13 @@ function literalKeys(src) {
   const prefsCode = code(F.prefs);
   const repairCode = code(F.repair);
   const assistCode = code(F.assist);
+  // 2026-12-08：搜索结果打开会话 → 对话区滚到命中并高亮。
+  // 断言只查「接线在」（页面传 focusQuery、组件用 data-mix + scrollIntoView），
+  // 具体滚动效果仍需浏览器验证（无浏览器时标未验证，见 app/AGENTS.md 红线 19）。
+  ok('历史搜索结果把搜索词传给对话区（focusQuery）',
+    pageCode.includes('focusQuery=${focusQuery}') && assistCode.includes('focusQuery'));
+  ok('命中跳转接线：消息行带 data-mix、用 scrollIntoView 定位',
+    assistCode.includes('data-mix=') && assistCode.includes('scrollIntoView'));
   const settingsCode = code(F.settings);
   const taskNameCode = code(F.taskName);
   const taskDrawerCode = code(F.taskDrawer);

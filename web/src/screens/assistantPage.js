@@ -154,6 +154,9 @@ export function AssistantPage() {
   const [histLoading, setHistLoading] = useState(false);
   const [histError, setHistError] = useState('');
   const [q, setQ] = useState('');
+  // 2026-12-08：从搜索结果打开会话时，把搜索词交给对话区去「滚到命中并高亮」。
+  const [focusQuery, setFocusQuery] = useState('');
+  const [focusNonce, setFocusNonce] = useState(0);
   const [renaming, setRenaming] = useState(null);   // { id, value }
   const renamingRef = useRef(null);
   const qRef = useRef('');
@@ -217,13 +220,17 @@ export function AssistantPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [histOpen]);
 
-  const openSession = (id) => {
+  const openSession = (id, query = '') => {
     if (!id) return;
     setSessionId(id);
+    setFocusQuery(String(query || ''));
+    setFocusNonce((n) => n + 1);
     setHistOpen(false);
   };
   const newChat = () => {
     setSessionId(makeSessionId());
+    setFocusQuery('');
+    setFocusNonce((n) => n + 1);
     setHistOpen(false);
   };
 
@@ -307,7 +314,7 @@ export function AssistantPage() {
       </aside>
 
       <main className="xz-main">
-        <${Assistant} page=${true} sessionId=${sessionId} />
+        <${Assistant} page=${true} sessionId=${sessionId} focusQuery=${focusQuery} focusNonce=${focusNonce} />
       </main>
 
       <button
@@ -401,7 +408,7 @@ export function AssistantPage() {
                       ` : html`
                         <button
                           type="button"
-                          onClick=${() => openSession(s.id)}
+                          onClick=${() => openSession(s.id, qt)}
                           className=${'text-ink ' + (s.id === sessionId ? 'bg-accent/[.10] border-accent/40' : 'hover:bg-white/[.05]')}
                           style=${S.main}
                           title=${s.title || s.preview || s.id}

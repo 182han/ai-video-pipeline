@@ -104,10 +104,12 @@ function Msg({ role, text }) {
   `;
 }
 
-export function Assistant({ page = false, sessionId: sessionIdProp = '' } = {}) {
+export function Assistant({ page = false, sessionId: sessionIdProp = '', focusQuery = '', focusNonce = 0 } = {}) {
   const [open, setOpen] = useState(false);
   const [hover, setHover] = useState(false);
   const [thinking, setThinking] = useState(false);
+  // 2026-12-08：从历史搜索结果打开时，滚动到第一条命中并短暂高亮（focusIx = 消息下标）。
+  const [focusIx, setFocusIx] = useState(null);
   // 流式：已收到的 message 前缀（气泡里逐字显示）+ 已等待毫秒数（思考期给进度）
   const [streamText, setStreamText] = useState('');
   const [waitMs, setWaitMs] = useState(0);
@@ -342,6 +344,31 @@ export function Assistant({ page = false, sessionId: sessionIdProp = '' } = {}) 
       .catch(() => {});
     return () => { alive = false; };
   }, [visible, backend.ok, sessionId]);
+
+  // 2026-12-08：从「历史对话搜索结果」打开会话时，滚到第一条命中并高亮 2.8 秒。
+  // 命中判定与后端搜索一致（消息正文小写包含）；找不到就什么都不做（不报错）。
+  // 注意要先把 stickToBottomRef 关掉，否则「自动滚到底部」的 effect 会把定位覆盖掉。
+  useEffect(() => {
+    if (!page) return undefined;
+    const q = String(focusQuery || '').trim().toLowerCase();
+    if (!q || !msgs.length) {
+      setFocusIx(null);
+      return undefined;
+    }
+    const idx = msgs.findIndex((m) => String((m && m.content) || '').toLowerCase().includes(q));
+    if (idx < 0) return undefined;
+    stickToBottomRef.current = false;
+    setFocusIx(idx);
+    const t1 = setTimeout(() => {
+      const root = pageScrollRef.current;
+      const el = root && root.querySelector('[data-mix="' + idx + '"]');
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
+    }, 80);
+    const t2 = setTimeout(() => setFocusIx(null), 2800);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
+  }, [page, focusQuery, focusNonce, msgs.length]);
 
   // 页面模式：新消息 / 思考中 / 计划卡出现时自动滚到底部（像微信）；
   // 但用户主动上翻后不再抢滚动（2026-11-19 反馈）。
@@ -1037,7 +1064,9 @@ export function Assistant({ page = false, sessionId: sessionIdProp = '' } = {}) 
                 ${msgs.map((m, i) => html`
                   <div
                     key=${i}
+                    data-mix=${i}
                     className=${'xz-msg-row ' + (m.role === 'user' ? 'is-user' : 'is-bot')}
+                    style=${focusIx === i ? { boxShadow: '0 0 0 2px rgb(var(--accent-rgb) / .55)', borderRadius: 12 } : undefined}
                   >
                     <div
                       className=${'xz-bubble ' + (m.role === 'user' ? 'is-user' : 'is-bot')}
