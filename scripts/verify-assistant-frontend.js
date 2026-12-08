@@ -203,6 +203,13 @@ function literalKeys(src) {
     pageCode.includes('focusQuery=${focusQuery}') && assistCode.includes('focusQuery'));
   ok('命中跳转接线：消息行带 data-mix、用 scrollIntoView 定位',
     assistCode.includes('data-mix=') && assistCode.includes('scrollIntoView'));
+  // 2026-12-08 回归项：抽屉打开时 ⋯ 必须隐藏（否则与关闭 × 重叠，
+  // 用户截图实测）；搜索框必须用 onChange（onInput 在中文输入法下会丢字/不触发）。
+  ok('抽屉打开时右上角 ⋯ 隐藏（不与关闭 × 重叠）',
+    pageCode.includes("histOpen ? { ...S.btn, display: 'none' } : S.btn"));
+  ok('搜索框用 onChange（中文输入法安全，不用 onInput）',
+    pageCode.includes('onChange=${(e) => setQ(e.target.value)}')
+    && !pageCode.includes('onInput=${(e) => setQ(e.target.value)}'));
   const settingsCode = code(F.settings);
   const taskNameCode = code(F.taskName);
   const taskDrawerCode = code(F.taskDrawer);

@@ -5214,3 +5214,48 @@ s_c4d...  preview="上一条任务进行到哪了"
 - `node scripts/verify-assistant-frontend.js` → **103 通过 / 0 失败**（新增 2 条）。
 - `verify-theme-colors` 1/0（新描边用主题变量，未被判违规）；`verify-i18n --strict` 12/0。
 - 未验证：真实滚动与高亮效果（本机无浏览器运行时），需用户在浏览器点一次「搜索 → 点结果」。
+
+---
+
+## 2026-12-08（夜四）· 把本轮修过的每个 bug 固化为属性测试
+
+### 1. 做法
+
+新增 `scripts/verify-assistant-history-properties.js`（fast 组，纯 fs + `memory.js`，不起服务、不花钱）：
+固定种子（20261208）的 mulberry32 PRNG 生成随机会话，反复断言**不变量**；失败可复现。
+同时给前端补 2 条静态属性断言。
+
+### 2. bug → 属性映射
+
+| 本轮修的 bug | 对应属性断言 |
+|---|---|
+| 日光下按钮/抽屉不可见（写死深色） | `verify-theme-colors.js`：源码里每个内联颜色必须走变量/主题类或标 `theme-exempt` |
+| 搜索只搜第一句 | **P1** 随机把 token 放到任意位置（含中后段），搜索必须命中 |
+| 搜索结果不解释命中 | **P2** 每条结果 `snippet` 必须包含查询、`matchedIn ∈ {title,preview,content}` |
+| “今天没对话却显示今天”（元数据污染时间） | **P3** 改名/置顶后 `lastActiveAt` 必须不变，且等于最后一条消息时间 |
+| 索引缓存可能返回旧数据 | **P4** 追加消息后立即 list，条数与 `lastActiveAt` 必须更新 |
+| 置顶排序 | **P5** 任何情况下 pinned 都在 unpinned 之前 |
+| 软删除 | **P6** 删除后：读不到、列表消失、文件在 trash |
+| 相关性排序 | **P7** 标题命中必须排在正文命中之前 |
+| 测试残留会话混入 | **P8** 列表只含 `s_` 前缀 |
+| 英文搜索大小写 | **P9** 大小写不敏感，且回显保留原文大小写 |
+| 列表可能写坏文件（只读契约） | **P10** listSessions 前后文件数量/大小/mtime 不变 |
+| limit 静默回退（属性测试**新发现**） | **P11** 5 → min(5,total)，0 → 0 条，超大 → ≤500 |
+| ⋯ 与关闭 × 重叠 | 前端静态断言：抽屉打开时 `⋯` 必须 `display:none` |
+| 搜索框 onInput 丢字 | 前端静态断言：必须用 `onChange`，且不得再出现 `onInput` |
+
+### 3. 属性测试抓到的真问题
+
+`listSessions(0)` 原来用 `Number(limit) || 20`，显式 0 被**静默**当成默认值 20。
+已改为：显式 `<=0` 返回 0 条，缺省/非数字才用 20（`src/assistant/memory.js`），P11 锁定该语义。
+
+### 4. 验收
+
+- `node scripts/verify-assistant-history-properties.js` → **11 通过 / 0 失败**
+- `node scripts/verify-assistant-frontend.js` → **105 通过 / 0 失败**（新增 2 条静态属性）
+- `node scripts/verify-gate-registry.js` → 10/0（新套件已注册且归 fast 组）
+- 服务已重启，`check-server-version` 通过（运行态=磁盘代码）
+
+### 5. 未验证
+
+- 属性测试覆盖的是**数据/接口不变量**；抽屉视觉、滚动定位、高亮仍需浏览器人工验证（本机无浏览器运行时）。

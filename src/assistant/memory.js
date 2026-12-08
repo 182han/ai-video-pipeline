@@ -270,7 +270,12 @@ function matchOf(meta, q) {
 function listSessions(limit = 20, options = {}) {
   try {
     if (!fs.existsSync(SESSION_DIR)) return [];
-    const max = Math.max(1, Math.min(MAX_SESSIONS_SCAN, Number(limit) || 20));
+    // limit 语义（2026-12-08 属性测试暴露）：显式 0 应当返回 0 条（而不是静默回退默认值），
+    // 非数字/缺省才用默认 20；上限仍是 MAX_SESSIONS_SCAN。
+    const raw = Number(limit);
+    const max = Number.isFinite(raw)
+      ? (raw <= 0 ? 0 : Math.min(MAX_SESSIONS_SCAN, Math.floor(raw)))
+      : 20;
     const idRe = options && options.idPattern instanceof RegExp ? options.idPattern : null;
     const q = String((options && options.query) || '').trim().toLowerCase();
     const names = fs.readdirSync(SESSION_DIR).filter((n) => /\.json$/i.test(n)).slice(0, MAX_SESSIONS_SCAN);

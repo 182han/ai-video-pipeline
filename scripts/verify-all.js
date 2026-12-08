@@ -27,6 +27,12 @@ const SUITES = [
     desc: '主题颜色守卫：前端内联 style 不得写死主题色字面量（必须走 var(--ink)/主题类，或标 theme-exempt）'
   },
   {
+    name: 'assistant-history-props',
+    script: 'verify-assistant-history-properties.js',
+    group: 'fast',
+    desc: '小智历史对话属性测试：全文搜索/命中解释/对话时间不被元数据污染/缓存失效/置顶排序/软删除/只读/limit'
+  },
+  {
     name: 'auth',
     script: 'verify-auth.js',
     group: 'real',
