@@ -5345,3 +5345,38 @@ s_c4d...  preview="上一条任务进行到哪了"
   当前本机 Linux 目录只有 `sherpa-onnx-offline`，所以 Linux 会**自动回退 CLI**（可用但仍是 ~2.7s）；
 - 热进程常驻内存（模型约数百 MB），容器内存要给足；`ASR_WARM=0` 可关；
 - 本机没有 Linux 热进程二进制，**Linux 热进程路径未实测**，只验证了自动回退逻辑。
+
+---
+
+## 2026-12-12 · 剪辑台时间线横向滚动重做（长片“拖不到”）
+
+### 1. 现象与定位（用户实测）
+
+- 时间线滚动条是浏览器原生 9px 细条；宽度 = 时长 × 26px/秒，30 分钟片子约 **46,800px**，
+  滑块只剩可视宽度约 **2%**（约 20px），拖 1px 内容跳约 47px —— 实际不可用；
+- 没有「适应宽度」、加入片段后**不会**自动滚到新片段、不支持横向滚轮；
+- 结果：片段超过一屏后像“消失”，用户判定“超出页面就看不了”。
+
+### 2. 改动（web/src/screens/editor.js + web/styles/editor.css）
+
+- 滚动层：新增 `.ed-tl-content`（宽度 = trackWidth），刻度/视频轨/音频轨/播放头都放进去，
+  内容宽度显式决定可滚动范围；
+- 自定义横向滚动条：隐藏原生条，新增 12px `.ed-tl-bar` + `.ed-tl-thumb`，
+  可拖动、可点轨道跳转，和 `scrollLeft` 双向同步；
+- 「适应宽度」按钮 `⤢`：`fitPps(duration, viewWidth)` 纯函数换算，一键全览；
+- 新片段自动跟随：`commitSegments` 检测数量增加 → 滚到最右（trim/重排不触发）；
+- `Shift+滚轮` / 横向滚轮：`onTlWheel`；
+- 结构修正：滚动逻辑不用 hook（位于 `if (!project) return` 之后，hooks 会数量不一致），
+  改用 ref 回调 + ResizeObserver，避免 “Rendered more hooks” 崩溃。
+
+### 3. 验收
+
+- `node scripts/verify-editor-timeline.js` → **35 通过 / 0 失败**
+  （新增 6 条静态断言：fitPps、内容层、自定义条、滚轮、自动跟随、CSS 隐藏原生条）；
+- `verify-theme-colors` 1/0、`verify-i18n --strict` 12/0（新增 fit/scrollbar 中英各 1 条）。
+- **未验证**：视觉与实际拖动手感（本机无浏览器运行时），需用户在 `/app/edit` 实际拖动确认。
+
+### 4. 已知边界
+
+- 时间线仍是固定 238px 高（可拖拽拉高属 Q4-d，本轮未做）；
+- 触屏拖动滚动条使用 Pointer Events，未在真机触屏验证。

@@ -254,7 +254,28 @@ a.ed-btn.ed-link {
 .ed-tl-labels { width: 64px; flex: none; border-right: 1px solid rgb(var(--ink-rgb) / .06); }
 .ed-tl-ruler-pad { height: 24px; border-bottom: 1px solid rgb(var(--ink-rgb) / .06); }
 .ed-tl-label { height: 54px; display: flex; align-items: center; padding: 0 10px; font-size: 10.5px; color: var(--ink3, #7B8781); border-bottom: 1px solid rgb(var(--ink-rgb) / .04); }
-.ed-tl-scroll { position: relative; flex: 1; min-width: 0; overflow: auto; padding-left: 0; }
+.ed-tl-right { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+/* 2026-12-12：横向滚动改由自定义滚动条驱动。
+   原生 9px 细条在长片（30 分钟 ≈ 46800px）下滑块只有约 2%，实际拖不动，
+   所以隐藏原生条、用下方 12px 的 .ed-tl-bar，并让内容宽度由 .ed-tl-content 显式撑开。 */
+.ed-tl-scroll {
+  position: relative; flex: 1; min-width: 0; min-height: 0;
+  overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none; -ms-overflow-style: none;
+}
+.ed-tl-scroll::-webkit-scrollbar { width: 0; height: 0; display: none; }
+.ed-tl-content { position: relative; height: 100%; min-height: 122px; }
+.ed-tl-bar {
+  flex: none; height: 12px; margin: 2px 4px 2px 0; border-radius: 6px;
+  background: rgb(var(--ink-rgb) / .06); position: relative; cursor: pointer;
+  touch-action: none;
+}
+.ed-tl-thumb {
+  position: absolute; top: 1px; height: 10px; border-radius: 5px;
+  background: rgb(var(--accent-rgb) / .5); cursor: grab; touch-action: none;
+}
+.ed-tl-thumb:active { cursor: grabbing; }
+.ed-tl-thumb:hover { background: rgb(var(--accent-rgb) / .7); }
 .ed-ruler { position: relative; height: 24px; border-bottom: 1px solid rgb(var(--ink-rgb) / .06); }
 .ed-tick { position: absolute; top: 0; width: 1px; height: 5px; background: rgb(var(--ink-rgb) / .16); }
 .ed-tick.major { height: 8px; background: rgb(var(--ink-rgb) / .3); }

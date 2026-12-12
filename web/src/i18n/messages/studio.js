@@ -1,4 +1,4 @@
-// ============================================================
+﻿// ============================================================
 // i18n · 剪辑台（/app/edit）
 // 素材栏 / 预览 / 调节（基础+HSL/曲线/色轮）/ 时间线 / 工程弹窗
 // ============================================================
@@ -138,7 +138,8 @@ export default {
         empty: '从左侧点选或拖入素材',
         trimIn: '拖动裁剪入点', trimOut: '拖动裁剪出点',
         audioEmpty: '音乐 / 环境音（左侧音频面板）',
-        playhead: '拖动定位'
+        playhead: '拖动定位',
+        fit: '适应宽度', scrollbar: '拖动浏览时间线'
       },
       projects: {
         openTitle: '打开工程',
@@ -295,7 +296,8 @@ export default {
         empty: 'Pick or drag media from the left',
         trimIn: 'Drag to trim the in point', trimOut: 'Drag to trim the out point',
         audioEmpty: 'Music / ambient (audio panel on the left)',
-        playhead: 'Drag to seek'
+        playhead: 'Drag to seek',
+        fit: 'Fit to width', scrollbar: 'Drag to browse the timeline'
       },
       projects: {
         openTitle: 'Open project',

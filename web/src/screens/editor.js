@@ -33,6 +33,13 @@ const DIAG = (() => {
 const PPS_MIN = 8;
 const PPS_MAX = 80;
 
+// 2026-12-12：「适应宽度」换算抽成纯函数（时长 × 可视宽 → 每秒像素）。
+// 返回 null 表示不适用（没有时长/没量到宽度），调用方保持原缩放。
+function fitPps(durationSec, viewWidth) {
+  if (!(durationSec > 0) || !(viewWidth > 0)) return null;
+  return Math.max(PPS_MIN, Math.min(PPS_MAX, (viewWidth - 8) / durationSec));
+}
+
 const CJK_RE = /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
 
 // E11：素材卡上显示的提示词。英文界面只用后端解析的 promptEn；没有英文就显式占位，不回退中文。
@@ -141,6 +148,13 @@ export function EditorView() {
   const [photoErr, setPhotoErr] = useState('');
   const [bgm, setBgm] = useState(null);
   const [pps, setPps] = useState(26);
+  // 2026-12-12：时间线横向滚动状态（自定义滚动条 / 适应宽度 / 自动跟随新片段）
+  const scrollRef = useRef(null);
+  const roRef = useRef(null);
+  const segCountRef = useRef(0);
+  const [scrollX, setScrollX] = useState(0);
+  const [viewW, setViewW] = useState(0);
+  const [contentW, setContentW] = useState(0);
   const [dragOver, setDragOver] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
   const [selectedAudio, setSelectedAudio] = useState(null);
@@ -533,6 +547,10 @@ export function EditorView() {
       projectRef.current = { ...p, segments: next };
       setProject(projectRef.current);
     }
+    // 2026-12-12：片段变多时把时间线滚到最右（新片段通常在末尾）。
+    // 用 ref 比较，避免 trim/重排等“数量不变”的编辑触发跳转。
+    if (Array.isArray(next) && next.length > segCountRef.current) scrollToNewest();
+    segCountRef.current = Array.isArray(next) ? next.length : 0;
     scheduleSave();
   }
 
@@ -992,6 +1010,81 @@ export function EditorView() {
   const rulerTicks = [];
   for (let s = 0; s <= rulerEnd; s += rulerStep) rulerTicks.push(s);
   const trackWidth = Math.max(600, Math.ceil(rulerEnd * pps));
+
+  // ===== 2026-12-12 时间线横向滚动 =====
+  // 背景：原生滚动条 9px，长片（30 分钟 ≈ 46800px）滑块只剩约 2%，拖不准也拖不到。
+  // 现在：隐藏原生条 → 自定义 12px 滚动条（可拖/可点轨道跳转）+ Shift 滚轮 + 适应宽度 + 新片段跟随。
+  // 注意：这里不能用 hook —— 本代码在 `if (!project) return` 之后，hooks 必须全部在上面。
+  function syncScrollFrom(el) {
+    if (!el) return;
+    setScrollX(el.scrollLeft);
+    setViewW(el.clientWidth);
+    setContentW(el.scrollWidth);
+  }
+  function syncScroll() { syncScrollFrom(scrollRef.current); }
+  function attachScroll(el) {
+    scrollRef.current = el;
+    if (roRef.current) { try { roRef.current.disconnect(); } catch (e) { /* ignore */ } roRef.current = null; }
+    if (!el) return;
+    syncScrollFrom(el);
+    segCountRef.current = segments.length;
+    if (typeof ResizeObserver === 'function') {
+      roRef.current = new ResizeObserver(() => syncScrollFrom(el));
+      roRef.current.observe(el);
+    }
+  }
+  function scrollToNewest() {
+    setTimeout(() => {
+      const el = scrollRef.current;
+      if (el) { el.scrollLeft = el.scrollWidth; syncScrollFrom(el); }
+    }, 0);
+  }
+  const scrollMax = Math.max(1, contentW - viewW);
+  const barVisible = contentW > viewW + 1;
+  const thumbW = barVisible && viewW > 0
+    ? Math.max(28, Math.round(viewW * (viewW / Math.max(contentW, 1))))
+    : 0;
+  const thumbLeft = barVisible
+    ? Math.round((scrollX / scrollMax) * Math.max(0, viewW - thumbW))
+    : 0;
+  function beginBarDrag(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    const el = scrollRef.current;
+    if (!el) return;
+    const startX = e.clientX;
+    const startScroll = el.scrollLeft;
+    const max = Math.max(1, el.scrollWidth - el.clientWidth);
+    const usable = Math.max(1, el.clientWidth - thumbW);
+    const move = (ev) => { el.scrollLeft = startScroll + ((ev.clientX - startX) / usable) * max; };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+  function jumpBar(e) {
+    const el = scrollRef.current;
+    if (!el) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    el.scrollLeft = ratio * Math.max(0, el.scrollWidth - el.clientWidth);
+  }
+  function onTlWheel(e) {
+    const el = scrollRef.current;
+    if (!el) return;
+    const dx = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : (e.shiftKey ? e.deltaY : 0);
+    if (dx) el.scrollLeft += dx;
+  }
+  function fitToWidth() {
+    const el = scrollRef.current;
+    const next = fitPps(duration, el ? el.clientWidth : 0);
+    if (next === null) return;
+    setPps(Math.round(next * 10) / 10);
+    if (el) { el.scrollLeft = 0; setScrollX(0); }
+  }
+
   const exporting = !!(exportJob && (exportJob.status === 'queued' || exportJob.status === 'running'));
   const selectedSeg = segments.find((s) => s.id === selectedId) || null;
   const transition = project.transition || { enabled: true, duration: 0.4, type: 'fade' };
@@ -1303,6 +1396,7 @@ export function EditorView() {
           <button className="ed-tool ed-zoom" onClick=${() => setPps((v) => Math.max(PPS_MIN, v - 6))}>−</button>
           <span className="ed-tool">${tr('studio.timeline.zoom')}</span>
           <button className="ed-tool ed-zoom" onClick=${() => setPps((v) => Math.min(PPS_MAX, v + 6))}>＋</button>
+          <button className="ed-tool ed-zoom" onClick=${fitToWidth} title=${tr('studio.timeline.fit')}>⤢</button>
           <span className="ed-tl-count">${tr('studio.timeline.count', { n: segments.length, time: fmtTime(duration) })}</span>
         </div>
         <div className="ed-tl-body">
@@ -1311,7 +1405,9 @@ export function EditorView() {
             <div className="ed-tl-label">${tr('studio.timeline.video')}</div>
             <div className="ed-tl-label">${tr('studio.timeline.audio')}</div>
           </div>
-          <div className="ed-tl-scroll">
+          <div className="ed-tl-right">
+            <div className="ed-tl-scroll" ref=${attachScroll} onScroll=${syncScroll} onWheel=${onTlWheel}>
+              <div className="ed-tl-content" style=${{ width: trackWidth + 'px' }}>
             <div className="ed-ruler" ref=${rulerRef} style=${{ width: trackWidth + 'px' }} onPointerDown=${beginScrub}>
               ${rulerTicks.map((s) => html`
                 <span key=${s} className=${'ed-tick' + (s % (rulerStep * 5) === 0 ? ' major' : '')} style=${{ left: (s * pps) + 'px' }}>
@@ -1400,6 +1496,16 @@ export function EditorView() {
               onPointerDown=${beginScrub}
               title=${tr('studio.timeline.playhead')}
             ></div>
+              </div>
+            </div>
+            ${barVisible && html`
+              <div className="ed-tl-bar" onPointerDown=${jumpBar} title=${tr('studio.timeline.scrollbar')}>
+                <div
+                  className="ed-tl-thumb"
+                  style=${{ width: thumbW + 'px', left: thumbLeft + 'px' }}
+                  onPointerDown=${beginBarDrag}
+                ></div>
+              </div>`}
           </div>
         </div>
       </section>
