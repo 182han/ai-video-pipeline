@@ -56,8 +56,15 @@ RUN npm install --omit=dev --no-audit --no-fund
 
 # 再拷代码。
 # .dockerignore 已排除：node_modules、运行时产物（clips/output/data 下的用户数据）、
-# 本机凭据（.env、data/users.json、data/budget.json）、Windows 专用二进制（tools/asr）。
+# 本机凭据（.env、data/users.json、data/budget.json）、Windows 那份 ASR 包（tools/asr/sherpa-win）。
+# 注意：tools/asr/model-sensevoice-int8 + tools/asr/sherpa-linux 是**要进镜像**的（离线语音用）。
 COPY . .
+
+# 2026-12-12：Linux 静态二进制从 Windows 构建上下文拷进镜像时可能丢掉执行位，
+# 显式补 chmod；没有 Linux 包时跳过（不阻断构建），asr.status() 会如实报 available:false。
+RUN if [ -d tools/asr/sherpa-linux ]; then \
+      chmod +x tools/asr/sherpa-linux/*/bin/sherpa-onnx-offline; \
+    fi
 
 # 运行时目录。
 # 容器内是临时盘：正式部署请用 docker-compose.yml 的卷挂载，

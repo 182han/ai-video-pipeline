@@ -33,6 +33,12 @@ const SUITES = [
     desc: '小智历史对话属性测试：全文搜索/命中解释/对话时间不被元数据污染/缓存失效/置顶排序/软删除/只读/limit'
   },
   {
+    name: 'asr-platform',
+    script: 'verify-asr-platform.js',
+    group: 'fast',
+    desc: 'ASR 平台分支：ASR_PLATFORM 钩子、Linux 路径选择、缺包必须 available:false、transcribe 不得假成功'
+  },
+  {
     name: 'auth',
     script: 'verify-auth.js',
     group: 'real',

@@ -54,11 +54,15 @@ assets/bgm/prefs.json
 tools/ffmpeg/bin
 tools/ffmpeg/*.exe
 
-# ===== 离线语音识别（330MB，Windows 专用）=====
-# src/assistant/asr.js 里写死 sherpa-onnx-offline.exe 与 sherpa-win 目录，
-# Linux 容器里本来就用不了（状态会如实报 available:false）。
-# 排除它既省 330MB，也避免「文件在但跑不了」的误导。
-tools/asr
+# ===== 离线语音识别（2026-11-24 改为平台分包）=====
+# 镜像里需要：SenseVoice int8 模型（约 228MB，平台无关）+ Linux 静态二进制（35MB）。
+# 不需要：Windows 那份（59MB）、下载下来的安装包（356MB）、独立的单文件 exe。
+# 之前在容器里报 available:false，就是因为整个 tools/asr 被排除了；
+# 现在 asr.js 会按 process.platform 选 sherpa-win / sherpa-linux。
+tools/asr/sherpa-win
+tools/asr/*.tar.bz2
+tools/asr/*.exe
+tools/asr/_fetch*.js
 
 .DS_Store
 Thumbs.db

@@ -28,8 +28,25 @@ const APP_DIR = path.join(__dirname, '..', '..');
 const TOOLS_DIR = process.env.ASR_DIR
   ? path.resolve(process.env.ASR_DIR)
   : path.join(APP_DIR, 'tools', 'asr');
-const BIN_DIR = path.join(TOOLS_DIR, 'sherpa-win', 'sherpa-onnx-v2.0.1-win-x64-shared-MD-Release-no-tts', 'bin');
-const EXE = path.join(BIN_DIR, 'sherpa-onnx-offline.exe');
+// 2026-11-24：增加 Linux 支持（容器部署用）。
+//   Windows 仍走原来的 win-x64-shared-MD-Release-no-tts（行为不变）；
+//   Linux 走官方 linux-x64-static-no-tts：静态链接，运行时不需要 LD_LIBRARY_PATH，
+//   在 slim 容器里最不容易出问题。
+// 2026-12-12：加 ASR_PLATFORM 测试钩子（win / linux）。
+//   目的：Windows 上也能断言 Linux 分支的路径选择与「缺二进制必须 available:false」，
+//   不必等到容器里才发现问题。生产不设该变量，行为完全按 process.platform。
+const FORCED_PLATFORM = String(process.env.ASR_PLATFORM || '').toLowerCase();
+const PLATFORM = FORCED_PLATFORM === 'win' || FORCED_PLATFORM === 'win32'
+  ? 'win32'
+  : (FORCED_PLATFORM === 'linux' ? 'linux' : process.platform);
+const IS_WIN = PLATFORM === 'win32';
+const PLATFORM_DIR = IS_WIN ? 'sherpa-win' : 'sherpa-linux';
+const PLATFORM_PKG = IS_WIN
+  ? 'sherpa-onnx-v2.0.1-win-x64-shared-MD-Release-no-tts'
+  : 'sherpa-onnx-v2.0.1-linux-x64-static-no-tts';
+const EXE_NAME = IS_WIN ? 'sherpa-onnx-offline.exe' : 'sherpa-onnx-offline';
+const BIN_DIR = path.join(TOOLS_DIR, PLATFORM_DIR, PLATFORM_PKG, 'bin');
+const EXE = path.join(BIN_DIR, EXE_NAME);
 const MODEL_DIR = path.join(TOOLS_DIR, 'model-sensevoice-int8');
 const MODEL = path.join(MODEL_DIR, 'model.int8.onnx');
 const TOKENS = path.join(MODEL_DIR, 'tokens.txt');
@@ -60,12 +77,16 @@ function status() {
     engine: 'sherpa-onnx',
     model: 'sensevoice-int8',
     license: 'Apache-2.0',
+    platform: PLATFORM,
+    forcedPlatform: FORCED_PLATFORM || null,
     exe: exeOk ? EXE : null,
     reason: exeOk && !modelOk ? '模型文件缺失（tools/asr/model-sensevoice-int8）'
-      : (!exeOk ? '未找到 sherpa-onnx（按 tools/asr/README.md 恢复）' : null),
+      : (!exeOk ? '未找到 sherpa-onnx（期望 ' + EXE + '；按 tools/asr/README.md 恢复）' : null),
     limits: { maxBytes: MAX_BYTES, maxSeconds: MAX_SECONDS },
     requiresNetwork: false,
-    note: '完全离线；路径含非 ASCII 时用 junction 兜底'
+    note: IS_WIN
+      ? '完全离线；Windows 下路径含非 ASCII 时用 junction 兜底'
+      : '完全离线；Linux 下直接使用真实路径，不需要 junction'
   };
 }
 
@@ -86,12 +107,19 @@ function stamp() {
 // 用 ASCII junction 把含中文的真实目录暴露成纯 ASCII 路径（Windows junction 不需要管理员权限）。
 // 每次调用一个唯一链接，用完删除；并发安全。
 function makeAsciiJunction(target, tag) {
+  // Linux 的路径本来就是 UTF-8，sherpa 的 Linux 版没有这个限制；
+  // 而且 fs.symlinkSync(..., 'junction') 是 Windows 专属类型，Linux 上会抛 EPERM。
+  // 所以非 Windows 直接返回真实路径，不建链接。
+  if (!IS_WIN) return target;
   const link = path.join(os.tmpdir(), `xza-${tag}-${process.pid}-${crypto.randomBytes(3).toString('hex')}`);
   fs.symlinkSync(target, link, 'junction');
   return link;
 }
 
 function safeRemove(link) {
+  // 非 Windows 下没有创建过 junction（见上一个函数），这里必须直接返回，
+  // 否则会把真实目录（tools/asr 或 data/tmp）删掉。
+  if (!IS_WIN) return;
   try { fs.unlinkSync(link); } catch (e) {
     try { fs.rmdirSync(link); } catch (e2) { /* 目录非空/已删都忽略 */ }
   }
@@ -194,7 +222,7 @@ async function transcribe(payload = {}) {
 
     // 3) sherpa 识别（工具目录也走 junction；CLI 不认中文路径）
     asrLink = makeAsciiJunction(TOOLS_DIR, 'tool');
-    const exeAscii = path.join(asrLink, 'sherpa-win', 'sherpa-onnx-v2.0.1-win-x64-shared-MD-Release-no-tts', 'bin', 'sherpa-onnx-offline.exe');
+    const exeAscii = path.join(asrLink, PLATFORM_DIR, PLATFORM_PKG, 'bin', EXE_NAME);
     const modelAscii = path.join(asrLink, 'model-sensevoice-int8', 'model.int8.onnx');
     const tokensAscii = path.join(asrLink, 'model-sensevoice-int8', 'tokens.txt');
     const r = runToFiles(exeAscii, [

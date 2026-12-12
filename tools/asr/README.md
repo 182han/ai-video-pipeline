@@ -30,6 +30,33 @@ tar -xjf app\tools\asr\sherpa-win-x64.tar.bz2 -C app\tools\asr\sherpa-win
 #    推荐 hf-mirror：https://hf-mirror.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/<文件名>
 ```
 
+## Linux / 容器（部署用，2026-12-12 补）
+
+线上是 Linux 容器，**不能**用 Windows 那份包。规则：
+
+1. 下载官方静态包（静态链接，容器里不需要 `LD_LIBRARY_PATH`）：
+```
+sherpa-onnx-v2.0.1-linux-x64-static-no-tts.tar.bz2
+```
+2. 解压到 `app/tools/asr/sherpa-linux/`，保证最终路径是：
+```
+app/tools/asr/sherpa-linux/sherpa-onnx-v2.0.1-linux-x64-static-no-tts/bin/sherpa-onnx-offline
+```
+3. 模型目录 `tools/asr/model-sensevoice-int8/` 与 Windows **共用**，不用再下一份。
+4. `.dockerignore` 已经：排除 `sherpa-win`、`*.tar.bz2`、`*.exe`、`_fetch*.js`；
+   放行 `sherpa-linux` 与模型（模型约 228MB + Linux 二进制约 35MB，镜像会变大，属预期）。
+5. `Dockerfile` 里有 `chmod +x` 兜底（Windows 构建上下文可能丢执行位）。
+6. 容器内自检（部署方执行）：
+```bash
+docker compose exec app sh -c \
+  'ls -l tools/asr/sherpa-linux/*/bin/sherpa-onnx-offline && \
+   node -e "console.log(JSON.stringify(require(\"./src/assistant/asr\").status(),null,2))"'
+```
+期望：权限 `-rwxr-xr-x`，`available: true`，`platform: "linux"`。
+
+> 本机（Windows）没有 Linux 包，`available:false` 是**预期**；用
+> `ASR_PLATFORM=linux node scripts/verify-asr-platform.js` 可以在 Windows 上断言该分支。
+
 ## 运行（重要：路径不能含中文）
 
 CLI **不认非 ASCII 路径**（本仓库路径含“测试”，会报 `tokens does not exist`）。

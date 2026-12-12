@@ -5259,3 +5259,45 @@ s_c4d...  preview="上一条任务进行到哪了"
 ### 5. 未验证
 
 - 属性测试覆盖的是**数据/接口不变量**；抽屉视觉、滚动定位、高亮仍需浏览器人工验证（本机无浏览器运行时）。
+
+---
+
+## 2026-12-12 · 离线语音（ASR）收尾：Linux 容器可用 + 平台分支可测
+
+### 1. 诊断（本地 vs 部署）
+
+- **本地 Windows 一直可用**：`status()` → `available:true`，exe 指向 `tools/asr/sherpa-win/...`；
+  英文样例实测 `lang:"en"`、整句正确，耗时约 2.6–3.1s（含模型加载）。
+- **部署容器必然不可用**：已提交版本 `asr.js` 写死 `sherpa-win` 路径，`.dockerignore` 又把
+  整个 `tools/asr` 排除 → 容器里连二进制都没有，只能 `available:false`。
+- 定性：不是“本地坏了”，而是**只实现了 Windows 这一半**，且验收只在 Windows 跑。
+
+### 2. 修复
+
+- `src/assistant/asr.js`
+  - 按平台选包（win → `sherpa-win/...`，linux → `sherpa-linux/...`）；
+  - 新增 `ASR_PLATFORM` 测试钩子（`win`/`linux`），生产不设该变量行为不变；
+  - `status()` 增加 `platform` / `forcedPlatform`；缺包时 `reason` 带出**期望路径**，便于容器排障。
+- `.dockerignore`：不再排除整个 `tools/asr`；只排除 `sherpa-win`、`*.tar.bz2`、`*.exe`、`_fetch*.js`，
+  放行 `sherpa-linux` 与模型（镜像约 +264MB，模型 228.6MB + Linux 二进制 35.1MB）。
+- `Dockerfile`：`COPY . .` 后补 `chmod +x`（Windows 构建上下文可能丢执行位）；
+  同时修正过期注释（不再写“Windows 专用二进制”）。
+- `tools/asr/README.md`：新增 Linux/容器恢复步骤与容器内自检命令。
+- `scripts/verify-asr-platform.js`（新，fast 组）：7 条断言覆盖默认平台、强制 linux/win 路径、
+  缺包 `available:false`、`transcribe` 不得假成功。
+
+### 3. 验收
+
+- `node scripts/verify-asr-platform.js` → **7 通过 / 0 失败**。
+- `node scripts/verify-gate-registry.js` → 10/0（新套件已注册）。
+- 本地运行态：服务经**桌面入口**（`start_server.vbs`）重启，ASR `available:true`、
+  英文样例 `ok:true lang:"en"`、约 2.66s。
+- **未验证**：容器内 `available:true`（需要部署方执行 README 里的 `docker compose exec` 自检，
+  并确认权限为 `-rwxr-xr-x`）。
+
+### 4. 性能现状（未做“热进程”）
+
+- 每次调用都重新加载模型（约 2.3s），9 秒音频端到端约 2.8–3.1s。
+- 热进程（`sherpa-onnx-offline-websocket-server`）可把模型加载摊掉，预期 3–5 倍；
+  但 Linux 包目前只有单个 `sherpa-onnx-offline` 二进制，**没有 websocket server**，
+  要做需另补 Linux 包并加常驻进程/健康检查，属独立决策。
