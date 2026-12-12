@@ -5380,3 +5380,19 @@ s_c4d...  preview="上一条任务进行到哪了"
 
 - 时间线仍是固定 238px 高（可拖拽拉高属 Q4-d，本轮未做）；
 - 触屏拖动滚动条使用 Pointer Events，未在真机触屏验证。
+
+### 2026-12-12 · 时间线交互「最优方案」第二轮（1+2+3+4）
+
+按用户要求"给方案前先自问是不是最优"，本轮补上一轮明确列出的四个缺口：
+
+1. **光标锚点缩放**：`zoomAt(nextPps, clientX)` 保持指针下那一秒不动；工具栏 −/＋ 与
+   `Ctrl+滚轮` 都走它（原生非 passive wheel 监听，避免与页面缩放冲突）。
+2. **播放头自动跟随**：`ensurePlayheadVisible(t)` 在播放回调里调用，留 48px 边距；
+   用户手动滚动/拖动后 1.5 秒内不抢（`lastUserPtrRef`）。
+3. **键盘可操作**：滚动容器 `tabIndex=0`，支持 ←/→（Shift 加大）、Home/End、PageUp/PageDown，
+   `Ctrl+ +/-` 缩放；补上隐藏原生滚动条造成的无障碍缺口。
+4. **空格/中键拖拽平移**：`onTlPointerDown`（中键或空格+左键）。
+
+验收：`verify-editor-timeline` **39/0**（新增 4 条断言）、`verify-theme-colors` 1/0、
+`verify-i18n --strict` 12/0。**仍未验证**：浏览器里的实际手感与 Ctrl+滚轮与页面缩放的关系，
+需用户实机确认。

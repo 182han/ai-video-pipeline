@@ -1,4 +1,4 @@
-﻿// ============================================================
+// ============================================================
 // 剪辑台时间线编辑验收（F04）
 // ------------------------------------------------------------
 // 1) 静态：排序/裁剪/分割/删除/撤销重做/播放头 的接线存在
@@ -83,6 +83,10 @@ async function put(base, id, body) {
   check(/onWheel=\$\{onTlWheel\}/.test(editor), 'Shift / 横向滚轮滚动');
   check(/scrollToNewest/.test(editor), '新片段自动滚动跟随');
   check(/scrollbar-width: none/.test(css) && /\.ed-tl-thumb/.test(css), 'CSS：隐藏原生条 + 12px 自定义条');
+  check(/function zoomAt\(/.test(editor) && /ctrlKey \|\| ev\.metaKey/.test(editor), '光标锚点缩放 + Ctrl 滚轮');
+  check(/function ensurePlayheadVisible\(/.test(editor), '播放头自动跟随');
+  check(/onTlKeyDown/.test(editor) && /tabIndex=\$\{0\}/.test(editor), '键盘滚动与可聚焦');
+  check(/onTlPointerDown/.test(editor) && /spaceRef/.test(editor), '空格 / 中键拖拽平移');
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh_tl_'));
   let child = null;

@@ -152,6 +152,11 @@ export function EditorView() {
   const scrollRef = useRef(null);
   const roRef = useRef(null);
   const segCountRef = useRef(0);
+  const spaceRef = useRef(false);
+  const lastUserPtrRef = useRef(0);
+  const ppsRef = useRef(26);
+  const wheelRef = useRef(null);
+  ppsRef.current = pps;
   const [scrollX, setScrollX] = useState(0);
   const [viewW, setViewW] = useState(0);
   const [contentW, setContentW] = useState(0);
@@ -315,6 +320,7 @@ export function EditorView() {
         onTime: (t) => {
           playheadRef.current = t;
           setPlayhead(t);
+          ensurePlayheadVisible(t);
         },
         onEnd: () => setPlaying(false),
         onError: (m) => setPreviewErr(m),
@@ -1025,6 +1031,10 @@ export function EditorView() {
   function attachScroll(el) {
     scrollRef.current = el;
     if (roRef.current) { try { roRef.current.disconnect(); } catch (e) { /* ignore */ } roRef.current = null; }
+    if (wheelRef.current) {
+      try { wheelRef.current.el.removeEventListener('wheel', wheelRef.current.fn); } catch (e) { /* ignore */ }
+      wheelRef.current = null;
+    }
     if (!el) return;
     syncScrollFrom(el);
     segCountRef.current = segments.length;
@@ -1032,6 +1042,19 @@ export function EditorView() {
       roRef.current = new ResizeObserver(() => syncScrollFrom(el));
       roRef.current.observe(el);
     }
+    // Ctrl+滚轮缩放需要 preventDefault，React 的 onWheel 是 passive，这里挂原生非 passive 监听
+    const onWheelNative = (ev) => {
+      if (ev.ctrlKey || ev.metaKey) {
+        ev.preventDefault();
+        zoomAt(ppsRef.current + (ev.deltaY < 0 ? 4 : -4), ev.clientX);
+      } else if (ev.shiftKey || Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) {
+        ev.preventDefault();
+        el.scrollLeft += (Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY);
+      }
+      lastUserPtrRef.current = Date.now();
+    };
+    el.addEventListener('wheel', onWheelNative, { passive: false });
+    wheelRef.current = { el, fn: onWheelNative };
   }
   function scrollToNewest() {
     setTimeout(() => {
@@ -1076,6 +1099,80 @@ export function EditorView() {
     if (!el) return;
     const dx = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : (e.shiftKey ? e.deltaY : 0);
     if (dx) el.scrollLeft += dx;
+    lastUserPtrRef.current = Date.now();
+  }
+
+  // 以鼠标位置为锚点缩放：缩放前后，指针下的那一秒不动。
+  function zoomAt(nextPps, clientX) {
+    const el = scrollRef.current;
+    if (!el) return;
+    const next = Math.max(PPS_MIN, Math.min(PPS_MAX, nextPps));
+    if (next === ppsRef.current) return;
+    const rect = el.getBoundingClientRect();
+    const offset = clientX == null
+      ? el.clientWidth / 2
+      : Math.max(0, Math.min(el.clientWidth, clientX - rect.left));
+    const anchorTime = (el.scrollLeft + offset) / ppsRef.current;
+    ppsRef.current = next;
+    setPps(next);
+    requestAnimationFrame(() => {
+      const e2 = scrollRef.current;
+      if (!e2) return;
+      e2.scrollLeft = Math.max(0, anchorTime * next - offset);
+      syncScrollFrom(e2);
+    });
+  }
+
+  // 播放/跳转时让播放头留在视野内；用户刚手动滚过则 1.5 秒内不抢。
+  function ensurePlayheadVisible(t) {
+    const el = scrollRef.current;
+    if (!el || Date.now() - lastUserPtrRef.current < 1500) return;
+    const x = t * ppsRef.current;
+    const margin = 48;
+    if (x < el.scrollLeft + margin) el.scrollLeft = Math.max(0, x - margin);
+    else if (x > el.scrollLeft + el.clientWidth - margin) el.scrollLeft = x - el.clientWidth + margin;
+  }
+
+  function onTlKeyDown(e) {
+    const el = scrollRef.current;
+    if (!el) return;
+    const big = e.shiftKey;
+    if (e.key === ' ') { spaceRef.current = true; e.preventDefault(); return; }
+    if (e.key === 'ArrowRight') { el.scrollLeft += big ? el.clientWidth * 0.8 : 60; e.preventDefault(); }
+    else if (e.key === 'ArrowLeft') { el.scrollLeft -= big ? el.clientWidth * 0.8 : 60; e.preventDefault(); }
+    else if (e.key === 'Home') { el.scrollLeft = 0; e.preventDefault(); }
+    else if (e.key === 'End') { el.scrollLeft = el.scrollWidth; e.preventDefault(); }
+    else if (e.key === 'PageDown') { el.scrollLeft += el.clientWidth; e.preventDefault(); }
+    else if (e.key === 'PageUp') { el.scrollLeft -= el.clientWidth; e.preventDefault(); }
+    else if ((e.ctrlKey || e.metaKey) && (e.key === '+' || e.key === '=')) { zoomAt(ppsRef.current + 6, null); e.preventDefault(); }
+    else if ((e.ctrlKey || e.metaKey) && e.key === '-') { zoomAt(ppsRef.current - 6, null); e.preventDefault(); }
+    lastUserPtrRef.current = Date.now();
+  }
+  function onTlKeyUp(e) {
+    if (e.key === ' ') spaceRef.current = false;
+  }
+  // 空格式平移：空格 + 左键，或中键。
+  function onTlPointerDown(e) {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (e.button !== 1 && !spaceRef.current) return;
+    e.preventDefault();
+    lastUserPtrRef.current = Date.now();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const s0 = el.scrollLeft;
+    const t0 = el.scrollTop;
+    const move = (ev) => {
+      el.scrollLeft = s0 - (ev.clientX - startX);
+      el.scrollTop = t0 - (ev.clientY - startY);
+      lastUserPtrRef.current = Date.now();
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
   }
   function fitToWidth() {
     const el = scrollRef.current;
@@ -1393,9 +1490,9 @@ export function EditorView() {
           <button className="ed-tool ed-act" onClick=${splitSelected} disabled=${!selectedId && segments.length === 0} title=${tr('studio.timeline.splitTitle')}>${tr('studio.timeline.split')}</button>
           <button className="ed-tool ed-act" onClick=${deleteSelected} disabled=${!selectedId && !selectedAudio} title=${tr('studio.timeline.deleteTitle')}>${tr('studio.timeline.delete')}</button>
           <span className="ed-spacer"></span>
-          <button className="ed-tool ed-zoom" onClick=${() => setPps((v) => Math.max(PPS_MIN, v - 6))}>−</button>
+          <button className="ed-tool ed-zoom" onClick=${() => zoomAt(ppsRef.current - 6, null)}>−</button>
           <span className="ed-tool">${tr('studio.timeline.zoom')}</span>
-          <button className="ed-tool ed-zoom" onClick=${() => setPps((v) => Math.min(PPS_MAX, v + 6))}>＋</button>
+          <button className="ed-tool ed-zoom" onClick=${() => zoomAt(ppsRef.current + 6, null)}>＋</button>
           <button className="ed-tool ed-zoom" onClick=${fitToWidth} title=${tr('studio.timeline.fit')}>⤢</button>
           <span className="ed-tl-count">${tr('studio.timeline.count', { n: segments.length, time: fmtTime(duration) })}</span>
         </div>
@@ -1406,7 +1503,7 @@ export function EditorView() {
             <div className="ed-tl-label">${tr('studio.timeline.audio')}</div>
           </div>
           <div className="ed-tl-right">
-            <div className="ed-tl-scroll" ref=${attachScroll} onScroll=${syncScroll} onWheel=${onTlWheel}>
+            <div className="ed-tl-scroll" ref=${attachScroll} tabIndex=${0} onScroll=${syncScroll} onWheel=${onTlWheel} onKeyDown=${onTlKeyDown} onKeyUp=${onTlKeyUp} onPointerDown=${onTlPointerDown} aria-label=${tr('studio.timeline.scrollbar')}>
               <div className="ed-tl-content" style=${{ width: trackWidth + 'px' }}>
             <div className="ed-ruler" ref=${rulerRef} style=${{ width: trackWidth + 'px' }} onPointerDown=${beginScrub}>
               ${rulerTicks.map((s) => html`
