@@ -73,3 +73,21 @@ New-Item -ItemType Junction -Path $link -Target "app\tools\asr" -Force
 
 实测（2026-11-15）：中文样例输出 `开饭时间早上9点至下午5点。`，
 `Elapsed 0.346s / 音频 5.592s`（RTF 0.062），进程总耗时 2.64s（含模型加载）。
+
+## 性能：热进程（2026-12-12）
+
+默认启用（包里有 `sherpa-onnx-offline-websocket-server` 时）：
+
+| 场景 | 实测（Windows，9 秒英文样例） |
+|---|---|
+| 冷启动 CLI（每次加载模型） | 约 2.7–3.1s |
+| 热进程：启动后第 1 次调用 | 约 2.6–2.8s（含常驻进程启动） |
+| 热进程：之后每次 | **约 0.49–0.54s** |
+
+原理：常驻进程只加载一次模型；每次请求新建一条 WebSocket，发
+`4 字节采样率 + 4 字节字节数 + float32 PCM`，收一行 JSON。
+
+开关与回退：
+- `ASR_WARM=0`：强制走 CLI（省内存，慢）；
+- 热进程缺失/崩溃/超时：自动回退 CLI，本进程不再重试（`status().warm.dead` 可查）；
+- Linux 包若只带 `sherpa-onnx-offline`（没有 websocket server），自动走 CLI，不影响可用性。

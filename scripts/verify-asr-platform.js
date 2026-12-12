@@ -35,7 +35,8 @@ function ok(name, cond, extra) {
 
 const savedEnv = {
   ASR_PLATFORM: process.env.ASR_PLATFORM,
-  ASR_DIR: process.env.ASR_DIR
+  ASR_DIR: process.env.ASR_DIR,
+  ASR_WARM: process.env.ASR_WARM
 };
 
 function loadAsr(patch = {}) {
@@ -98,6 +99,21 @@ async function main() {
   const s5 = asr.status();
   ok('A5 ASR_DIR 为空目录：available:false（缺包必须如实报不可用）',
     s5.available === false, s5.reason);
+
+  // A6 / A7：热进程开关（2026-12-12）
+  asr = loadAsr({ ASR_PLATFORM: undefined, ASR_DIR: undefined, ASR_WARM: '0' });
+  ok('A6 ASR_WARM=0：强制关闭热进程', asr.status().warm.enabled === false);
+
+  asr = loadAsr({ ASR_PLATFORM: undefined, ASR_DIR: undefined, ASR_WARM: undefined });
+  const platformDir = process.platform === 'win32' ? 'sherpa-win' : 'sherpa-linux';
+  const pkg = process.platform === 'win32'
+    ? 'sherpa-onnx-v2.0.1-win-x64-shared-MD-Release-no-tts'
+    : 'sherpa-onnx-v2.0.1-linux-x64-static-no-tts';
+  const serverBin = path.join(APP, 'tools', 'asr', platformDir, pkg, 'bin',
+    process.platform === 'win32' ? 'sherpa-onnx-offline-websocket-server.exe' : 'sherpa-onnx-offline-websocket-server');
+  const expectedWarm = fs.existsSync(serverBin) && typeof globalThis.WebSocket === 'function';
+  ok('A7 默认：仅当本机有 websocket server 且 Node 支持 WebSocket 才启用热进程',
+    asr.status().warm.enabled === expectedWarm, `expected=${expectedWarm}`);
 
   // 还原环境，避免污染同进程后续使用
   Object.keys(savedEnv).forEach((k) => {

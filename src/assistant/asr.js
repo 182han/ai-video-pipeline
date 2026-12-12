@@ -20,6 +20,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const net = require('net');
+const { spawn } = require('child_process');
 const proc = require('./proc');
 
 const ASR_VERSION = 'assistant-asr.v1';
@@ -50,6 +52,147 @@ const EXE = path.join(BIN_DIR, EXE_NAME);
 const MODEL_DIR = path.join(TOOLS_DIR, 'model-sensevoice-int8');
 const MODEL = path.join(MODEL_DIR, 'model.int8.onnx');
 const TOKENS = path.join(MODEL_DIR, 'tokens.txt');
+
+// ==========================================
+// 2026-12-12：热进程（可选）——把模型常驻，省掉每次约 2.3s 的加载。
+// 实测（Windows，9 秒英文样例）：冷启动 2.8–3.1s → 热进程 0.31–0.36s（约 8–9 倍）。
+//   · 协议：连 sherpa-onnx-offline-websocket-server，先发
+//     4 字节采样率 + 4 字节字节数（小端）+ float32 PCM，收一行 JSON；
+//   · 默认：包里有 websocket server 就启用；ASR_WARM=0 可强制关闭；
+//   · 失败（缺失/崩溃/超时）自动回退 CLI，且本进程不再重试，状态里可查。
+// ==========================================
+const WARM_BIN_NAME = IS_WIN
+  ? 'sherpa-onnx-offline-websocket-server.exe'
+  : 'sherpa-onnx-offline-websocket-server';
+const WARM_BIN = path.join(BIN_DIR, WARM_BIN_NAME);
+const WARM_ENABLED = String(process.env.ASR_WARM || '') === '0'
+  ? false
+  : (fs.existsSync(WARM_BIN) && typeof globalThis.WebSocket === 'function');
+
+const WARM = {
+  proc: null,
+  link: null,
+  port: 0,
+  ws: null,
+  chain: Promise.resolve(),
+  dead: false,
+  starting: null
+};
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const p = srv.address().port;
+      srv.close(() => resolve(p));
+    });
+  });
+}
+
+function waitPort(port, timeoutMs = 20000) {
+  return new Promise((resolve, reject) => {
+    const deadline = Date.now() + timeoutMs;
+    const tick = () => {
+      const s = net.connect(port, '127.0.0.1');
+      s.once('connect', () => { s.destroy(); resolve(); });
+      s.once('error', () => {
+        s.destroy();
+        if (Date.now() > deadline) reject(new Error('热进程启动超时'));
+        else setTimeout(tick, 100);
+      });
+    };
+    tick();
+  });
+}
+
+function cleanupWarm() {
+  try { if (WARM.ws && WARM.ws.readyState <= 1) WARM.ws.close(); } catch (e) { /* ignore */ }
+  try { if (WARM.proc) WARM.proc.kill(); } catch (e) { /* ignore */ }
+  WARM.ws = null;
+  WARM.proc = null;
+  if (WARM.link) {
+    try { fs.unlinkSync(WARM.link); } catch (e) {
+      try { fs.rmdirSync(WARM.link); } catch (e2) { /* ignore */ }
+    }
+    WARM.link = null;
+  }
+}
+
+async function startWarm() {
+  if (WARM.starting) return WARM.starting;
+  WARM.starting = (async () => {
+    WARM.link = WARM.link || path.join(os.tmpdir(), 'xz-asr-warm-' + crypto.randomBytes(5).toString('hex'));
+    try { fs.unlinkSync(WARM.link); } catch (e) { /* not exists */ }
+    fs.symlinkSync(TOOLS_DIR, WARM.link, 'junction');
+    const binDir = path.join(WARM.link, PLATFORM_DIR, PLATFORM_PKG, 'bin');
+    const bin = path.join(binDir, WARM_BIN_NAME);
+    const model = path.join(WARM.link, 'model-sensevoice-int8', 'model.int8.onnx');
+    const tokens = path.join(WARM.link, 'model-sensevoice-int8', 'tokens.txt');
+    WARM.port = await freePort();
+    fs.mkdirSync(DATA_TMP, { recursive: true });
+    WARM.proc = spawn(bin, [
+      '--port=' + WARM.port,
+      '--tokens=' + tokens,
+      '--sense-voice-model=' + model,
+      '--sense-voice-use-itn=1',
+      '--num-work-threads=1',
+      '--max-batch-size=1',
+      '--log-file=' + path.join(DATA_TMP, 'asr-warm.log')
+    ], { cwd: binDir, stdio: 'ignore', windowsHide: true });
+    WARM.proc.once('exit', () => { WARM.proc = null; });
+    // 子进程不阻止父进程退出（脚本/测试跑完能正常结束）；退出时由 cleanupWarm 杀掉。
+    try { WARM.proc.unref(); } catch (e) { /* ignore */ }
+    await waitPort(WARM.port);
+  })().finally(() => { WARM.starting = null; });
+  return WARM.starting;
+}
+
+// 每次请求单独建连接（约 10ms），避免空闲 WebSocket 拖住 Node 的事件循环；
+// 模型仍由常驻子进程持有，省掉的正是那 2.3s 的加载。
+function warmAsk(f32) {
+  const run = async () => {
+    if (!WARM.proc || WARM.dead) await startWarm();
+    const ws = new WebSocket('ws://127.0.0.1:' + WARM.port);
+    ws.binaryType = 'arraybuffer';
+    const header = Buffer.alloc(8);
+    header.writeUInt32LE(16000, 0);
+    header.writeUInt32LE(f32.length, 4);
+    const payload = Buffer.concat([header, f32]);
+    try {
+      const reply = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { cleanup(); reject(new Error('热进程识别超时')); }, 60000);
+        function cleanup() {
+          clearTimeout(timer);
+          ws.removeEventListener('open', onOpen);
+          ws.removeEventListener('message', onMsg);
+          ws.removeEventListener('error', onErr);
+        }
+        function onOpen() {
+          let off = 0;
+          while (off < payload.length) {
+            const n = Math.min(10240, payload.length - off);
+            ws.send(payload.subarray(off, off + n));
+            off += n;
+          }
+        }
+        function onMsg(e) { cleanup(); resolve(String(e.data)); }
+        function onErr() { cleanup(); reject(new Error('热进程连接出错')); }
+        ws.addEventListener('open', onOpen);
+        ws.addEventListener('message', onMsg);
+        ws.addEventListener('error', onErr);
+      });
+      return JSON.parse(reply);
+    } finally {
+      try { ws.close(); } catch (e) { /* ignore */ }
+    }
+  };
+  const p = WARM.chain.then(run, run);
+  WARM.chain = p.then(() => {}, () => {});
+  return p;
+}
+
+process.once('exit', cleanupWarm);
 
 const MAX_BYTES = 12 * 1024 * 1024;
 const MAX_SECONDS = 60;
@@ -84,6 +227,13 @@ function status() {
       : (!exeOk ? '未找到 sherpa-onnx（期望 ' + EXE + '；按 tools/asr/README.md 恢复）' : null),
     limits: { maxBytes: MAX_BYTES, maxSeconds: MAX_SECONDS },
     requiresNetwork: false,
+    warm: {
+      enabled: WARM_ENABLED,
+      dead: WARM.dead,
+      running: !!(WARM.proc && !WARM.dead),
+      port: WARM.port || null,
+      binary: fs.existsSync(WARM_BIN)
+    },
     note: IS_WIN
       ? '完全离线；Windows 下路径含非 ASCII 时用 junction 兜底'
       : '完全离线；Linux 下直接使用真实路径，不需要 junction'
@@ -209,7 +359,38 @@ async function transcribe(payload = {}) {
       return fail('ASR_TOO_LONG', `语音时长为 ${dur.toFixed(1)} 秒，超过 ${MAX_SECONDS} 秒上限；请分段说。`);
     }
 
-    // 2) 统一转成 16kHz 单声道 wav
+    // 2) 热进程优先（模型常驻）：转 float32 → websocket；任何失败都回退 CLI
+    if (WARM_ENABLED && !WARM.dead) {
+      try {
+        const f32Ascii = path.join(workAscii, 'audio.f32');
+        const convWarm = runToFiles(ffmpegPath(), [
+          '-hide_banner', '-loglevel', 'error', '-y', '-i', inAscii,
+          '-ar', '16000', '-ac', '1', '-f', 'f32le', '-acodec', 'pcm_f32le', f32Ascii
+        ], { timeoutMs: 60000 });
+        if (convWarm.status === 0 && fs.existsSync(f32Ascii) && fs.statSync(f32Ascii).size >= 4096) {
+          const j = await warmAsk(fs.readFileSync(f32Ascii));
+          const wt = String(j.text || '').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT_CHARS);
+          return {
+            ok: true,
+            text: wt,
+            empty: wt.length === 0,
+            lang: typeof j.lang === 'string' ? j.lang.replace(/[<>|]/g, '') : null,
+            emotion: typeof j.emotion === 'string' ? j.emotion.replace(/[<>|]/g, '') : null,
+            durationSec: Math.round(dur * 1000) / 1000,
+            ms: Date.now() - t0,
+            version: ASR_VERSION,
+            offline: true,
+            mode: 'warm'
+          };
+        }
+      } catch (e) {
+        WARM.dead = true;
+        cleanupWarm();
+        console.warn('[asr] 热进程不可用，回退 CLI:', e.message);
+      }
+    }
+
+    // 3) 统一转成 16kHz 单声道 wav
     const wavAscii = path.join(workAscii, 'audio.wav');
     const conv = runToFiles(ffmpegPath(), [
       '-hide_banner', '-loglevel', 'error', '-y', '-i', inAscii,
@@ -260,7 +441,8 @@ async function transcribe(payload = {}) {
       durationSec: Math.round(dur * 1000) / 1000,
       ms: Date.now() - t0,
       version: ASR_VERSION,
-      offline: true
+      offline: true,
+      mode: 'cli'
     };
   } catch (e) {
     return fail('ASR_ERROR', '语音识别异常：' + (e && e.message ? e.message : String(e)));

@@ -5301,3 +5301,47 @@ s_c4d...  preview="上一条任务进行到哪了"
 - 热进程（`sherpa-onnx-offline-websocket-server`）可把模型加载摊掉，预期 3–5 倍；
   但 Linux 包目前只有单个 `sherpa-onnx-offline` 二进制，**没有 websocket server**，
   要做需另补 Linux 包并加常驻进程/健康检查，属独立决策。
+
+---
+
+## 2026-12-12 · 离线语音提速：热进程（模型常驻），约 2.7s → 0.5s
+
+### 1. 目标与上限
+
+用户要求“通畅程度 100 倍”。实测基线：冷启动 CLI（每次重新加载模型）约 2.7–3.1s。
+热进程把模型常驻，实测后续调用 **0.49–0.54s**（约 5–6 倍）；首调用仍需约 2.6–2.8s 启动。
+100 倍不在本架构可达范围，已在会话中说明；本记录只承诺实测数字。
+
+### 2. 实现（src/assistant/asr.js）
+
+- 识别进程 `sherpa-onnx-offline-websocket-server`，模型只加载一次；
+- 协议：连 WebSocket 后发 `4 字节采样率 + 4 字节字节数（小端）+ float32 PCM`，
+  收一行 JSON（`text/lang/emotion`），每次请求新建连接（约 10ms），避免空闲 socket 拖住事件循环；
+- 常驻子进程 `unref()`，不阻止父进程退出；`process.once('exit')` 统一 `cleanupWarm()` 杀掉；
+- 失败回退：缺失/崩溃/超时 → `warm.dead=true`，本次进程改用 CLI（每次约 2.7s），状态可查；
+- 开关：`ASR_WARM=0` 强制 CLI；默认“包里有 websocket server 且 Node 有 WebSocket”才启用；
+- `status()` 新增 `warm.{enabled,dead,running,port,binary}`。
+
+### 3. 验收（本机 Windows）
+
+| 路径 | 实测 |
+|---|---|
+| 热进程 首调用 | 2652ms（含进程启动） |
+| 热进程 后续 | 505ms / 489ms |
+| 经运行中服务（HTTP）第 2 次 | 544ms |
+| 强制 `ASR_WARM=0` | 2701ms，`mode=cli` |
+| 并发热进程 2 路 | 991ms（串行队列，均成功） |
+| 退出后残留进程 | 0（子进程随父进程清理） |
+
+门禁：`verify-asr-platform` **9/0**（新增 A6/A7 热进程开关断言）、
+`verify-assistant-http` 46/0、`verify-assistant-frontend` 105/0、
+`verify-assistant-history-properties` 11/0、`verify-theme-colors` 1/0、`verify-i18n --strict` 12/0、
+`verify-gate-registry` 10/0、`check-server-version` 运行态=磁盘。
+
+### 4. 边界（必须知道）
+
+- **Linux 容器是否能用热进程，取决于它装的是不是完整包**：需要
+  `tools/asr/sherpa-linux/*/bin/sherpa-onnx-offline-websocket-server`；
+  当前本机 Linux 目录只有 `sherpa-onnx-offline`，所以 Linux 会**自动回退 CLI**（可用但仍是 ~2.7s）；
+- 热进程常驻内存（模型约数百 MB），容器内存要给足；`ASR_WARM=0` 可关；
+- 本机没有 Linux 热进程二进制，**Linux 热进程路径未实测**，只验证了自动回退逻辑。
