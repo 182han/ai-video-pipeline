@@ -21,6 +21,12 @@ const fs = require('fs');
 //   real   —— 需要起服务或跑 ffmpeg/mock 流水线，数十秒
 const SUITES = [
   {
+    name: 'fengguang-phase1',
+    script: 'verify-fengguang-phase1.js',
+    group: 'fast',
+    desc: 'Fengguang 2.0 第一阶段归档、样本与证据一致性（只读，不加载业务模块）'
+  },
+  {
     name: 'theme-colors',
     script: 'verify-theme-colors.js',
     group: 'fast',

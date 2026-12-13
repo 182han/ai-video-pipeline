@@ -5396,3 +5396,14 @@ s_c4d...  preview="上一条任务进行到哪了"
 验收：`verify-editor-timeline` **39/0**（新增 4 条断言）、`verify-theme-colors` 1/0、
 `verify-i18n --strict` 12/0。**仍未验证**：浏览器里的实际手感与 Ctrl+滚轮与页面缩放的关系，
 需用户实机确认。
+
+
+## 2026-12-13 Fengguang 2.0 第一阶段受控归档
+
+用户明确授权独立验收阶段一，通过后提交并同步company/main与origin/main，再进入阶段二。本轮归档8份审计主体、单独publication发布记录和7张派生对照图（2,144,755B），原始媒体与运行数据不入库。根docs改指针，迁移前原文保留本地冻结快照，受控正文进入docs/requirements、docs/milestones及docs/spec。路径相对仓库，历史结论与当前授权区分。
+
+新增scripts/verify-fengguang-phase1.js并注册fast门禁，仅fs/path/crypto/vm，无网络、监听器、业务导入或源文件写入。缺归档负例exit1，迁移后16/0，加--local-media为17/0，209源文件SHA/大小/mtime一致。HTML提示篡改、源文哈希变化、清单路径偏移、媒体全缺失四个内存反例均exit1。独立验证已逐目标复核正文和归档，45条媒体、42对样本、39卡、5汇编源全文/哈希及7图一致。
+
+node scripts/verify-all.js --only gate-registry,i18n,theme-colors,fengguang-phase1 实跑4套39/0，exit0。全量业务回归未执行，因部分套件会另启服务或写运行产物，当前文档提交不使用这些有副作用测试。preflight为2通过、2提醒、0失败，提醒为待提交改动及3001不可达；本轮无src/server/web业务变更，不宣称运行态或生产数据库已验。阶段二代码未开始且不属于这次推送。
+
+首次受限环境查询两远端DNS失败，正规提权联网后company与origin真实main均为b60099d77e3fb79aa27e281073476fce06725247。实际发布提交及双端SHA以Git记录和本次推送后的远端核验为准。
